@@ -644,7 +644,14 @@ function extractAssumptions(
   ];
 }
 
-function stressTestAssumptions(deal: DealInput, settings: UnderwritingSettings, base: OfferAnalysis, arv: number, rehabEstimate: number): AssumptionStressTest[] {
+function liquidityStressMultiplier(market: MarketMetricInput) {
+  if (!market) return 0.95;
+  if (market.averageDaysOnMarket > 120) return 0.9;
+  if (market.averageDaysOnMarket > 75) return 0.93;
+  return 0.95;
+}
+
+function stressTestAssumptions(deal: DealInput, settings: UnderwritingSettings, base: OfferAnalysis, arv: number, rehabEstimate: number, market: MarketMetricInput): AssumptionStressTest[] {
   const run = (assumption: AssumptionType, label: string, stressedArv: number, stressedRehab: number, holdMonths = deal.holdingPeriodMonths) => {
     const stressedDeal = { ...deal, holdingPeriodMonths: Math.max(1, holdMonths) };
     const result = analyzeOffer(stressedDeal, settings, stressedDeal.askingPrice, stressedArv, stressedRehab);
@@ -667,10 +674,11 @@ function stressTestAssumptions(deal: DealInput, settings: UnderwritingSettings, 
     run("Rehab", "Rehab +20%", arv, rehabEstimate * 1.2),
     run("Hold", "Hold +2 months", arv, rehabEstimate, deal.holdingPeriodMonths + 2),
     run("Hold", "Hold +4 months", arv, rehabEstimate, deal.holdingPeriodMonths + 4),
+    run("Liquidity", "Liquidity stress", arv * liquidityStressMultiplier(market), rehabEstimate),
   ];
 }
 
-function calculateFragilityScore(base: OfferAnalysis, stressTests: AssumptionStressTest[], worstCaseProfit: number) {
+function calculateFragilityScore(base: OfferAnalysis, stressTests: AssumptionStressTest[], worstCaseProfit: number, compArv: CompArvSummary) {
   const negativeScenarioCount = stressTests.filter((test) => test.projectedNetProfit < 0).length;
   const smallChangeKillsProfit = stressTests.some((test) => ["ARV -5%", "Rehab +10%", "Hold +2 months"].includes(test.label) && test.projectedNetProfit < 0);
   const arvDownside = stressTests
@@ -680,8 +688,9 @@ function calculateFragilityScore(base: OfferAnalysis, stressTests: AssumptionStr
   const negativeScore = clamp(negativeScenarioCount * 10, 0, 35);
   const killScore = smallChangeKillsProfit ? 25 : 0;
   const worstCaseScore = worstCaseProfit < 0 ? 20 : 0;
+  const compReliabilityPenalty = !compArv.calculatedArv ? 15 : compArv.compCount < 3 ? 8 : 0;
 
-  return Math.round(clamp(arvSensitivity + negativeScore + killScore + worstCaseScore));
+  return Math.round(clamp(arvSensitivity + negativeScore + killScore + worstCaseScore + compReliabilityPenalty));
 }
 
 function fragilityMultiplier(fragilityScore: number) {
@@ -697,8 +706,8 @@ function applyFinalOfferDiscounts(offer: number, fragilityScore: number, worstCa
   return applyWorstCasePricingPenalty(offer * fragilityMultiplier(fragilityScore), worstCaseProfit);
 }
 
-function buildDealExplanation(breakEvenSalePrice: number, targetArv: number, worstCaseOutcome: number) {
-  return `Deal breaks below ${Math.round(breakEvenSalePrice).toLocaleString()}. Target requires ${Math.round(targetArv).toLocaleString()}. Worst-case outcome is ${Math.round(worstCaseOutcome).toLocaleString()}.`;
+function buildDealExplanation(breakEvenSalePrice: number, targetArv: number) {
+  return `Deal breaks below ${Math.round(breakEvenSalePrice).toLocaleString()}. Target outcome requires ${Math.round(targetArv).toLocaleString()}.`;
 }
 
 export function underwriteDeal(
@@ -733,7 +742,7 @@ export function underwriteDeal(
     scenario(modeAdjustedDeal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
     scenario(modeAdjustedDeal, settings, "Base case", arv, rehabEstimate),
     scenario(modeAdjustedDeal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
-    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * 0.9, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * liquidityStressMultiplier(market), rehabEstimate),
   ];
   const worstCase = sensitivity.find((item) => item.label === "Worst case") ?? sensitivity[sensitivity.length - 1];
   const worstCaseProfit = worstCase?.projectedNetProfit ?? 0;
@@ -748,8 +757,8 @@ export function underwriteDeal(
   const dealScore = applyDealScoreCaps(uncappedDealScore, confidenceScore, compArv.compCount, worstCaseProfit);
   const scoreRecommendation: Recommendation = dealScore >= 75 && riskScore < 55 ? "Offer" : dealScore >= 50 ? "Review" : "Pass";
   const assumptions = extractAssumptions(arv, rehabEstimate, modeAdjustedDeal.holdingPeriodMonths, compArv, market, liquidityAdjustment);
-  const assumptionStressTests = stressTestAssumptions(modeAdjustedDeal, settings, baseOfferAnalysis, arv, rehabEstimate);
-  const fragilityScore = calculateFragilityScore(baseOfferAnalysis, assumptionStressTests, worstCaseProfit);
+  const assumptionStressTests = stressTestAssumptions(modeAdjustedDeal, settings, baseOfferAnalysis, arv, rehabEstimate, market);
+  const fragilityScore = calculateFragilityScore(baseOfferAnalysis, assumptionStressTests, worstCaseProfit, compArv);
   const fragilityMultiplierValue = fragilityMultiplier(fragilityScore);
   const finalMaxOffer = applyFinalOfferDiscounts(confidenceAdjustedMaxOffer, fragilityScore, worstCaseProfit);
   const finalMaxOffers = Object.fromEntries(
@@ -759,7 +768,7 @@ export function underwriteDeal(
   const breakEvenArv = baseOfferAnalysis.breakEvenSalePrice;
   const targetArv = Math.max(breakEvenArv + settings.minimumProfit, arv);
   const worstCaseOutcome = worstCaseProfit;
-  const dealExplanation = buildDealExplanation(breakEvenArv, targetArv, worstCaseOutcome);
+  const dealExplanation = buildDealExplanation(breakEvenArv, targetArv);
   const decision = evaluateDealDecision({
     baseRecommendation: scoreRecommendation,
     projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
@@ -791,7 +800,7 @@ export function underwriteDeal(
   const arvUncertainty = [
     scenario(modeAdjustedDeal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
     scenario(modeAdjustedDeal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
-    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * 0.9, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * liquidityStressMultiplier(market), rehabEstimate),
   ];
   const underwritingSnapshot: UnderwritingSnapshot = {
     analyzedAt: new Date().toISOString(),
