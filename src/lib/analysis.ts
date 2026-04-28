@@ -4,6 +4,7 @@ export type RehabLevel = "light" | "medium" | "heavy" | "gut";
 export type FinancingType = "cash" | "hard_money" | "private_loan";
 export type DealStage = "New" | "Analyzing" | "Offer" | "Closed" | "Passed";
 export type Recommendation = "Offer" | "Review" | "Pass";
+export type UnderwritingMode = "aggressive" | "standard" | "conservative";
 
 export type UnderwritingSettings = {
   rehabLightPerSqft: number;
@@ -155,6 +156,7 @@ export type DealDecisionInput = {
   roi: number;
   targetRoiPercent: number;
   minimumProfit: number;
+  warningReasons?: string[];
 };
 
 export type DealDecision = {
@@ -165,7 +167,9 @@ export type DealDecision = {
 
 export type UnderwritingSnapshot = {
   analyzedAt: string;
+  mode: UnderwritingMode;
   inputs: DealInput;
+  adjustedInputs: DealInput;
   settingsUsed: UnderwritingSettings;
   rawArv: number;
   liquidityAdjustedArv: number;
@@ -184,6 +188,7 @@ export type UnderwritingSnapshot = {
 };
 
 export type UnderwritingSummary = {
+  mode: UnderwritingMode;
   rehabEstimate: number;
   baseRehabEstimate: number;
   regionMultiplier: number;
@@ -221,6 +226,7 @@ export type UnderwritingSummary = {
     maxOffer: number;
     baseMaxOffer: number;
     confidence: number;
+    confidenceFactor: number;
   };
   underwritingSummary: string;
   projectedNetProfit: number;
@@ -376,6 +382,20 @@ export function calculateLiquidityAdjustedArv(arv: number, market: MarketMetricI
   };
 }
 
+function recommendationRank(recommendation: Recommendation) {
+  return { Pass: 0, Review: 1, Offer: 2 }[recommendation];
+}
+
+function recommendationFromRank(rank: number): Recommendation {
+  if (rank >= 2) return "Offer";
+  if (rank >= 1) return "Review";
+  return "Pass";
+}
+
+function downgradeRecommendation(recommendation: Recommendation) {
+  return recommendationFromRank(recommendationRank(recommendation) - 1);
+}
+
 export function analyzeOffer(
   deal: DealInput,
   settings: UnderwritingSettings,
@@ -428,6 +448,12 @@ export function confidenceMultiplier(confidenceScore: number) {
   return 0;
 }
 
+function compReliabilityOfferMultiplier(compCount: number, hasCompBasedArv: boolean) {
+  if (!hasCompBasedArv) return 0.85;
+  if (compCount < 3) return 0.9;
+  return 1;
+}
+
 export function evaluateDealDecision(summary: DealDecisionInput): DealDecision {
   const hardStopReasons: string[] = [];
   const warningReasons: string[] = [];
@@ -445,8 +471,18 @@ export function evaluateDealDecision(summary: DealDecisionInput): DealDecision {
   if (summary.roi < summary.targetRoiPercent) warningReasons.push("ROI below target");
   if (summary.projectedNetProfit < summary.minimumProfit) warningReasons.push("Projected profit below minimum profit threshold");
 
+  let recommendation = hardStopReasons.length > 0 ? "Pass" : summary.baseRecommendation;
+  if (summary.worstCaseProfit < 0 && summary.confidenceScore < 70) {
+    recommendation = "Pass";
+    if (!hardStopReasons.includes("Worst-case profit is negative with confidence below 70")) {
+      hardStopReasons.push("Worst-case profit is negative with confidence below 70");
+    }
+  } else if (hardStopReasons.length === 0 && warningReasons.length >= 3) {
+    recommendation = downgradeRecommendation(recommendation);
+  }
+
   return {
-    recommendation: hardStopReasons.length > 0 ? "Pass" : summary.baseRecommendation,
+    recommendation,
     hardStopReasons,
     warningReasons,
   };
@@ -468,20 +504,33 @@ function solveMaxOffer(deal: DealInput, settings: UnderwritingSettings, arv: num
   return Math.max(low, 0);
 }
 
-export function confidenceOfferMultiplier(confidenceScore: number) {
-  if (confidenceScore >= 80) return 1;
-  if (confidenceScore >= 65) return 0.95;
-  if (confidenceScore >= 50) return 0.9;
-  if (confidenceScore >= 40) return 0.8;
-  return 0;
-}
-
 function applyDealScoreCaps(score: number, confidenceScore: number, compCount: number, worstCaseProfit: number) {
   let cappedScore = score;
   if (confidenceScore < 50) cappedScore = Math.min(cappedScore, 60);
   if (compCount < 3) cappedScore = Math.min(cappedScore, 70);
   if (worstCaseProfit < 0) cappedScore = Math.min(cappedScore, 65);
   return Math.round(clamp(cappedScore));
+}
+
+function applyUnderwritingMode(deal: DealInput, mode: UnderwritingMode): DealInput {
+  const extraHoldMonths = mode === "conservative" ? 2 : mode === "aggressive" ? -1 : 0;
+
+  return {
+    ...deal,
+    holdingPeriodMonths: Math.max(1, deal.holdingPeriodMonths + extraHoldMonths),
+  };
+}
+
+function modeArvMultiplier(mode: UnderwritingMode) {
+  if (mode === "conservative") return 0.93;
+  if (mode === "aggressive") return 1.02;
+  return 1;
+}
+
+function modeRehabMultiplier(mode: UnderwritingMode) {
+  if (mode === "conservative") return 1.12;
+  if (mode === "aggressive") return 0.97;
+  return 1;
 }
 
 function scenario(deal: DealInput, settings: UnderwritingSettings, label: string, arv: number, rehabEstimate: number): ScenarioResult {
@@ -502,28 +551,31 @@ export function underwriteDeal(
   settings: UnderwritingSettings = fallbackSettings,
   comps: ComparableSaleInput[] = [],
   market: MarketMetricInput = null,
+  mode: UnderwritingMode = "standard",
 ): UnderwritingSummary {
+  const modeAdjustedDeal = applyUnderwritingMode(deal, mode);
   const compArv = calculateWeightedCompArv(deal, comps);
   const rawArv = compArv.calculatedArv ?? deal.estimatedArv ?? 0;
   const liquidityAdjustment = calculateLiquidityAdjustedArv(rawArv, market);
-  const arv = liquidityAdjustment.liquidityAdjustedArv;
-  const { rehabEstimate, baseRehabEstimate, regionMultiplier } = calculateRehabEstimate(deal, settings);
-  const baseOfferAnalysis = analyzeOffer(deal, settings, deal.askingPrice, arv, rehabEstimate);
+  const arv = liquidityAdjustment.liquidityAdjustedArv * modeArvMultiplier(mode);
+  const { rehabEstimate: unadjustedRehabEstimate, baseRehabEstimate, regionMultiplier } = calculateRehabEstimate(modeAdjustedDeal, settings);
+  const rehabEstimate = unadjustedRehabEstimate * modeRehabMultiplier(mode);
+  const baseOfferAnalysis = analyzeOffer(modeAdjustedDeal, settings, modeAdjustedDeal.askingPrice, arv, rehabEstimate);
   const rulePercents = [settings.arvRuleLowPercent, settings.arvRuleBasePercent, settings.arvRuleHighPercent];
-  const maxOffers = Object.fromEntries(rulePercents.map((rule) => [`${rule}% ARV`, solveMaxOffer(deal, settings, arv, rehabEstimate, rule)]));
+  const maxOffers = Object.fromEntries(rulePercents.map((rule) => [`${rule}% ARV`, solveMaxOffer(modeAdjustedDeal, settings, arv, rehabEstimate, rule)]));
   const baseMaxOffer = maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
-  const riskFlags = buildRiskFlags(deal, settings, market, rehabEstimate, baseMaxOffer, baseOfferAnalysis);
-  const confidenceScore = calculateConfidenceScore(deal, compArv, market);
-  const confidenceMultiplier = confidenceOfferMultiplier(confidenceScore);
+  const riskFlags = buildRiskFlags(modeAdjustedDeal, settings, market, rehabEstimate, baseMaxOffer, baseOfferAnalysis, compArv, liquidityAdjustment);
+  const confidenceScore = calculateConfidenceScore(modeAdjustedDeal, compArv, market);
+  const offerConfidenceMultiplier = confidenceMultiplier(confidenceScore) * compReliabilityOfferMultiplier(compArv.compCount, Boolean(compArv.calculatedArv));
   const confidenceAdjustedMaxOffers = Object.fromEntries(
-    Object.entries(maxOffers).map(([rule, offer]) => [rule, offer * confidenceMultiplier]),
+    Object.entries(maxOffers).map(([rule, offer]) => [rule, offer * offerConfidenceMultiplier]),
   );
   const confidenceAdjustedMaxOffer = confidenceAdjustedMaxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
-  const riskScore = calculateRiskScore(riskFlags, market);
+  const riskScore = calculateRiskScore(riskFlags, market, liquidityAdjustment);
   const sensitivity = [
-    scenario(deal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
-    scenario(deal, settings, "Base case", arv, rehabEstimate),
-    scenario(deal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
+    scenario(modeAdjustedDeal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
+    scenario(modeAdjustedDeal, settings, "Base case", arv, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
   ];
   const worstCase = sensitivity.find((item) => item.label === "Worst case") ?? sensitivity[sensitivity.length - 1];
   const worstCaseProfit = worstCase?.projectedNetProfit ?? 0;
@@ -531,7 +583,10 @@ export function underwriteDeal(
   const downsideRiskPercent = baseOfferAnalysis.projectedNetProfit > 0
     ? clamp(((baseOfferAnalysis.projectedNetProfit - worstCaseProfit) / baseOfferAnalysis.projectedNetProfit) * 100, 0, 999)
     : worstCaseProfit < 0 ? 100 : 0;
-  const uncappedDealScore = calculateDealScore(deal, settings, market, baseOfferAnalysis, riskScore, confidenceScore, confidenceAdjustedMaxOffer);
+  const baseDealScore = calculateDealScore(modeAdjustedDeal, settings, market, baseOfferAnalysis, riskScore, confidenceScore, confidenceAdjustedMaxOffer);
+  // Confidence is applied globally so weak data directly lowers score and recommendation strength.
+  const confidenceFactor = confidenceScore / 100;
+  const uncappedDealScore = baseDealScore * confidenceFactor;
   const dealScore = applyDealScoreCaps(uncappedDealScore, confidenceScore, compArv.compCount, worstCaseProfit);
   const scoreRecommendation: Recommendation = dealScore >= 75 && riskScore < 55 ? "Offer" : dealScore >= 50 ? "Review" : "Pass";
   const decision = evaluateDealDecision({
@@ -541,7 +596,7 @@ export function underwriteDeal(
     confidenceScore,
     hasArv: Boolean(deal.estimatedArv && deal.estimatedArv > 0),
     compCount: compArv.compCount,
-    askingPrice: deal.askingPrice,
+    askingPrice: modeAdjustedDeal.askingPrice,
     maxOffer: baseMaxOffer,
     rehabEstimate,
     arv,
@@ -557,16 +612,18 @@ export function underwriteDeal(
   const arvConfidenceLevel = confidenceScore >= 75 ? "High" : confidenceScore >= 50 ? "Medium" : "Low";
   const underwritingSummary = `${recommendation}: projected profit is ${Math.round(baseOfferAnalysis.projectedNetProfit).toLocaleString()} with ${baseOfferAnalysis.roi.toFixed(1)}% ROI (${baseOfferAnalysis.annualizedROI.toFixed(1)}% annualized), ${riskScore}/100 risk, ${confidenceScore}/100 confidence, and ${decision.hardStopReasons.length} hard stop(s).`;
   const rehabOverruns = [
-    scenario(deal, settings, "+10% rehab", arv, rehabEstimate * 1.1),
-    scenario(deal, settings, "+20% rehab", arv, rehabEstimate * 1.2),
+    scenario(modeAdjustedDeal, settings, "+10% rehab", arv, rehabEstimate * 1.1),
+    scenario(modeAdjustedDeal, settings, "+20% rehab", arv, rehabEstimate * 1.2),
   ];
   const arvUncertainty = [
-    scenario(deal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
-    scenario(deal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
   ];
   const underwritingSnapshot: UnderwritingSnapshot = {
     analyzedAt: new Date().toISOString(),
+    mode,
     inputs: deal,
+    adjustedInputs: modeAdjustedDeal,
     settingsUsed: settings,
     rawArv,
     liquidityAdjustedArv: arv,
@@ -585,6 +642,7 @@ export function underwriteDeal(
   };
 
   return {
+    mode,
     rehabEstimate,
     baseRehabEstimate,
     regionMultiplier,
@@ -622,6 +680,7 @@ export function underwriteDeal(
       maxOffer: confidenceAdjustedMaxOffer,
       baseMaxOffer,
       confidence: confidenceScore,
+      confidenceFactor,
     },
     underwritingSummary,
     projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
@@ -651,10 +710,13 @@ function buildRiskFlags(
   rehabEstimate: number,
   maxOffer: number,
   offer: OfferAnalysis,
+  compArv: CompArvSummary,
+  liquidityAdjustment: LiquidityAdjustedArv,
 ): RiskFlag[] {
   const flags: RiskFlag[] = [];
   const arv = deal.estimatedArv ?? 0;
   if (!deal.estimatedArv && !arv) flags.push({ severity: "high", message: "Missing independently supplied ARV" });
+  if (!compArv.calculatedArv) flags.push({ severity: "high", message: "No comp-based ARV available" });
   if (!deal.squareFootage || deal.squareFootage <= 0) flags.push({ severity: "medium", message: "Missing square footage" });
   if (offer.projectedNetProfit < settings.minimumProfit) flags.push({ severity: "high", message: `Projected profit below ${settings.minimumProfit.toLocaleString()}` });
   if (offer.roi < settings.targetRoiPercent) flags.push({ severity: "high", message: `ROI below ${settings.targetRoiPercent}% target` });
@@ -664,6 +726,7 @@ function buildRiskFlags(
   if (arv > 0 && arv < deal.askingPrice * 1.15) flags.push({ severity: "high", message: "ARV less than 115% of asking price" });
   if (market && market.averageDaysOnMarket > 75) flags.push({ severity: "medium", message: "Market liquidity risk: elevated days on market" });
   if (market && market.priceTrendPercent < -2) flags.push({ severity: "high", message: "Market trend risk: declining prices" });
+  if (liquidityAdjustment.liquidityAdjustmentPercent >= 8) flags.push({ severity: "high", message: "Liquidity adjustment is 8% or higher" });
   return flags;
 }
 
@@ -672,13 +735,15 @@ function calculateConfidenceScore(deal: DealInput, compArv: CompArvSummary, mark
   const dataScore = dataFields / 6 * 35;
   const compScore = compArv.confidence * 0.45;
   const marketScore = market ? 20 : 0;
-  return Math.round(clamp(dataScore + compScore + marketScore));
+  const compCountPenalty = compArv.compCount < 3 ? 18 : 0;
+  return Math.round(clamp(dataScore + compScore + marketScore - compCountPenalty));
 }
 
-function calculateRiskScore(flags: RiskFlag[], market: MarketMetricInput) {
+function calculateRiskScore(flags: RiskFlag[], market: MarketMetricInput, liquidityAdjustment: LiquidityAdjustedArv) {
   const flagScore = flags.reduce((sum, flag) => sum + (flag.severity === "high" ? 18 : flag.severity === "medium" ? 10 : 4), 0);
   const marketScore = market ? clamp((market.averageDaysOnMarket - 30) / 60 * 20, 0, 20) + clamp(-market.priceTrendPercent * 3, 0, 15) : 8;
-  return Math.round(clamp(flagScore + marketScore));
+  const liquidityRisk = liquidityAdjustment.liquidityAdjustmentPercent >= 8 ? 18 : liquidityAdjustment.liquidityAdjustmentPercent >= 5 ? 12 : 0;
+  return Math.round(clamp(flagScore + marketScore + liquidityRisk));
 }
 
 function calculateDealScore(
