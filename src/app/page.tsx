@@ -4,7 +4,7 @@ import { DeleteDealButton } from "@/components/DeleteDealButton";
 import { analyzeDeal } from "@/lib/analysis";
 import { getDeals, getLeads, getSettings } from "@/lib/deals";
 import { formatCurrency, formatPercent } from "@/lib/format";
-import { scoreLead } from "@/lib/leadScoring";
+import { rankLeadOpportunities } from "@/lib/leadScoring";
 import { compsToAnalysisInput, dealToAnalysisInput, marketToAnalysisInput, settingsToAnalysisSettings } from "@/lib/mappers";
 
 const pipelineColumns = ["New", "Analyzing", "Offer", "Closed"] as const;
@@ -12,7 +12,7 @@ const pipelineColumns = ["New", "Analyzing", "Offer", "Closed"] as const;
 export default async function DashboardPage() {
   const [deals, settings, leads] = await Promise.all([getDeals(), getSettings(), getLeads()]);
   const analysisSettings = settingsToAnalysisSettings(settings);
-  const rankedLeads = leads.map((lead) => ({ lead, score: scoreLead(lead) })).sort((a, b) => b.score.opportunityScore - a.score.opportunityScore);
+  const rankedLeads = rankLeadOpportunities(leads, analysisSettings);
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-4 py-8 sm:px-6 lg:px-8">
@@ -129,21 +129,21 @@ export default async function DashboardPage() {
           <Link href="/deal-finder" className="text-sm font-bold text-emerald-700">Open Deal Finder</Link>
         </div>
         <div className="mt-5 grid gap-4 md:grid-cols-3">
-          {rankedLeads.slice(0, 3).map(({ lead, score }) => (
+          {rankedLeads.slice(0, 3).map(({ lead, leadScore, rankingScore }) => (
             <article key={lead.id} className="rounded-2xl border border-slate-200 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-slate-950">{lead.property.address}</h3>
                   <p className="text-sm text-slate-500">{lead.source.replace("_", " ")} | {lead.daysOnMarket} DOM</p>
                 </div>
-                <Badge tone={scoreTone(score.opportunityScore)}>{score.opportunityScore}</Badge>
+                <Badge tone={scoreTone(rankingScore)}>{rankingScore}</Badge>
               </div>
               <p className="mt-3 text-sm text-slate-600">{lead.distressSignals}</p>
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <span>Ask: <strong>{formatCurrency(lead.askingPrice ?? 0)}</strong></span>
                 <span>ARV: <strong>{formatCurrency(lead.estimatedArv ?? 0)}</strong></span>
                 <span>Equity: <strong>{formatCurrency(lead.estimatedEquity ?? 0)}</strong></span>
-                <span>Risk: <strong>{score.riskLevel}</strong></span>
+                <span>Lead score: <strong>{leadScore.opportunityScore}</strong></span>
               </div>
             </article>
           ))}
