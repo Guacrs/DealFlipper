@@ -1,49 +1,236 @@
-import { clamp } from "@/lib/analysis";
+import {
+  clamp,
+  fallbackSettings,
+  underwriteDeal,
+  type DealInput,
+  type MarketMetricInput,
+  type UnderwritingSettings,
+  type UnderwritingSummary,
+} from "@/lib/analysis";
+
+export type LeadSource = "MLS" | "foreclosure" | "off-market" | "auction" | "tax_lien" | string;
+
+export type PriceHistoryEvent = {
+  date: Date | string;
+  price: number;
+};
 
 export type LeadInput = {
+  source: LeadSource;
+  listingUrl?: string | null;
+  priceHistory?: PriceHistoryEvent[];
   askingPrice: number | null;
   estimatedArv: number | null;
   estimatedEquity: number | null;
   daysOnMarket: number | null;
-  distressSignals: string;
+  distressSignals: string[] | string;
   riskFlags: string | null;
   marketDemandScore?: number | null;
   market?: {
     liquidityScore: number;
+    averageDaysOnMarket?: number;
+    priceTrendPercent?: number;
   } | null;
+  property?: {
+    address: string;
+    city: string;
+    stateProvince: string;
+    postalCode?: string | null;
+    country: string;
+    squareFootage?: number | null;
+    beds?: number | null;
+    baths?: number | null;
+    yearBuilt?: number | null;
+  };
 };
 
 export type LeadScore = {
   opportunityScore: number;
-  marginPotential: number;
-  demandLiquidity: number;
-  riskLevel: number;
+  arvGapScore: number;
+  arvGapPercent: number;
+  domScore: number;
+  priceDropScore: number;
+  priceDropPercent: number;
+  distressScore: number;
+  liquidityScore: number;
+  liquidityRiskPenalty: number;
 };
+
+export type LeadFilters = {
+  minProfit?: number;
+  minArvGapPercent?: number;
+  maxDom?: number;
+  distressOnly?: boolean;
+};
+
+export type RankedLeadOpportunity<TLead extends LeadInput = LeadInput> = {
+  lead: TLead;
+  score: LeadScore;
+  leadScore: LeadScore;
+  underwriting: UnderwritingSummary;
+  rankScore: number;
+  rankingScore: number;
+};
+
+function normalizeSignals(signals: string[] | string | null | undefined) {
+  if (Array.isArray(signals)) {
+    return signals.map((signal) => signal.trim()).filter(Boolean);
+  }
+
+  if (!signals) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(signals) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.map((signal) => String(signal).trim()).filter(Boolean);
+    }
+  } catch {
+    // Fall back to comma-separated parsing for human-entered seed/mock data.
+  }
+
+  return signals.split(",").map((signal) => signal.trim()).filter(Boolean);
+}
+
+function priceDropPercent(lead: LeadInput) {
+  const currentPrice = lead.askingPrice ?? 0;
+  const history = lead.priceHistory?.filter((entry) => entry.price > 0) ?? [];
+  const previousHigh = history.reduce((max, entry) => Math.max(max, entry.price), currentPrice);
+
+  if (currentPrice <= 0 || previousHigh <= currentPrice) {
+    return 0;
+  }
+
+  return ((previousHigh - currentPrice) / previousHigh) * 100;
+}
 
 export function scoreLead(lead: LeadInput): LeadScore {
   const arv = lead.estimatedArv ?? 0;
   const price = lead.askingPrice ?? arv;
+  const signals = normalizeSignals(lead.distressSignals);
+  const riskCount = normalizeSignals(lead.riskFlags).length;
 
-  // Margin potential formula: estimated discount to ARV plus available equity, capped to a 45-point contribution.
-  const arvGap = arv > 0 ? clamp(((arv - price) / arv) / 0.35 * 35, 0, 35) : 0;
-  const equityScore = arv > 0 ? clamp(((lead.estimatedEquity ?? 0) / arv) / 0.30 * 10, 0, 10) : 0;
-  const marginPotential = arvGap + equityScore;
+  // ARV gap is the primary lead quality signal; full credit requires a 35%+ discount to ARV.
+  const arvGapPercent = arv > 0 ? ((arv - price) / arv) * 100 : 0;
+  const arvGapScore = clamp((arvGapPercent / 35) * 45, 0, 45);
 
-  // Demand/liquidity formula: market demand baseline plus DOM urgency, capped to a 30-point contribution.
-  const marketDemand = clamp(lead.marketDemandScore ?? lead.market?.liquidityScore ?? 65, 0, 100) * 0.2;
-  const domScore = lead.daysOnMarket ? clamp((lead.daysOnMarket / 90) * 10, 0, 10) : 5;
-  const demandLiquidity = marketDemand + domScore;
+  // DOM score rewards enough market exposure to create seller motivation, but penalizes stale inventory.
+  const dom = lead.daysOnMarket ?? 0;
+  const domScore = dom <= 0 ? 4 : dom <= 30 ? 8 : dom <= 90 ? 12 : dom <= 150 ? 6 : 2;
 
-  const distressCount = lead.distressSignals.split(",").filter(Boolean).length;
-  const riskCount = lead.riskFlags?.split(",").filter(Boolean).length ?? 0;
+  // Price-drop score captures motivated-seller repricing momentum.
+  const dropPercent = priceDropPercent(lead);
+  const priceDropScore = clamp((dropPercent / 15) * 12, 0, 12);
 
-  // Risk formula: distress creates motivation, but explicit risk flags reduce the 25-point risk contribution.
-  const riskLevel = clamp(18 + distressCount * 2 - riskCount * 5, 0, 25);
+  // Distress score rewards verifiable motivation signals, capped to avoid over-weighting noisy lists.
+  const distressScore = clamp(signals.length * 4, 0, 16);
+
+  // Liquidity protects against leads that look cheap because exit demand is weak.
+  const marketLiquidity = clamp(lead.marketDemandScore ?? lead.market?.liquidityScore ?? 60, 0, 100);
+  const liquidityScore = marketLiquidity * 0.15;
+  const marketDom = lead.market?.averageDaysOnMarket ?? 45;
+  const trend = lead.market?.priceTrendPercent ?? 0;
+  const liquidityRiskPenalty = clamp(Math.max(marketDom - 75, 0) / 5 + Math.max(-trend, 0) * 2 + riskCount * 3, 0, 20);
 
   return {
-    opportunityScore: Math.round(clamp(marginPotential + demandLiquidity + riskLevel, 0, 100)),
-    marginPotential: Math.round(marginPotential),
-    demandLiquidity: Math.round(demandLiquidity),
-    riskLevel: Math.round(riskLevel),
+    opportunityScore: Math.round(clamp(arvGapScore + domScore + priceDropScore + distressScore + liquidityScore - liquidityRiskPenalty, 0, 100)),
+    arvGapScore: Math.round(arvGapScore),
+    arvGapPercent: Number(arvGapPercent.toFixed(1)),
+    domScore: Math.round(domScore),
+    priceDropScore: Math.round(priceDropScore),
+    priceDropPercent: Number(dropPercent.toFixed(1)),
+    distressScore: Math.round(distressScore),
+    liquidityScore: Math.round(liquidityScore),
+    liquidityRiskPenalty: Math.round(liquidityRiskPenalty),
   };
 }
+
+export function leadToDealInput(lead: LeadInput, settings: UnderwritingSettings = fallbackSettings): DealInput {
+  const property = lead.property;
+
+  return {
+    propertyAddress: property?.address ?? "Unknown lead",
+    city: property?.city ?? "",
+    region: property?.stateProvince ?? "",
+    postalCode: property?.postalCode ?? null,
+    country: property?.country ?? "USA",
+    askingPrice: lead.askingPrice ?? 0,
+    squareFootage: property?.squareFootage ?? null,
+    beds: property?.beds ?? null,
+    baths: property?.baths ?? null,
+    yearBuilt: property?.yearBuilt ?? null,
+    estimatedArv: lead.estimatedArv ?? null,
+    rehabLevel: "medium",
+    manualRehabEstimate: null,
+    holdingPeriodMonths: settings.defaultHoldingMonths,
+    financingType: "hard_money",
+    interestRate: settings.hardMoneyInterestRate,
+    loanPoints: settings.hardMoneyPoints,
+    downPaymentPercent: settings.defaultDownPaymentPercent,
+    closingCostPercent: settings.defaultClosingCostPercent,
+    sellingCostPercent: settings.defaultSellingCostPercent,
+    contingencyPercent: settings.defaultContingencyPercent,
+    notes: normalizeSignals(lead.distressSignals).join(", "),
+  };
+}
+
+export function analyzeLeadToDeal(
+  lead: LeadInput,
+  settings: UnderwritingSettings = fallbackSettings,
+  market: MarketMetricInput = null,
+): RankedLeadOpportunity {
+  const underwriting = underwriteDeal(leadToDealInput(lead, settings), settings, [], market, "conservative");
+  const score = scoreLead(lead);
+
+  return {
+    lead,
+    score,
+    leadScore: score,
+    underwriting,
+    rankScore: rankOpportunityScore(score, underwriting),
+    rankingScore: rankOpportunityScore(score, underwriting),
+  };
+}
+
+export function leadPassesFilters(opportunity: RankedLeadOpportunity, filters: LeadFilters = {}) {
+  const { lead, score, underwriting } = opportunity;
+  const signals = normalizeSignals(lead.distressSignals);
+
+  if (filters.minProfit !== undefined && underwriting.projectedNetProfit < filters.minProfit) return false;
+  if (filters.minArvGapPercent !== undefined && score.arvGapPercent < filters.minArvGapPercent) return false;
+  if (filters.maxDom !== undefined && (lead.daysOnMarket ?? 0) > filters.maxDom) return false;
+  if (filters.distressOnly && signals.length === 0) return false;
+
+  return true;
+}
+
+export function rankOpportunityScore(score: LeadScore, underwriting: UnderwritingSummary) {
+  // Ranking formula: source opportunity + conservative underwriting quality - fragility penalty.
+  return Math.round(clamp(score.opportunityScore * 0.45 + underwriting.dealScore * 0.45 - underwriting.fragilityScore * 0.25, 0, 100));
+}
+
+export function rankLeads<TLead extends LeadInput>(
+  leads: TLead[],
+  settings: UnderwritingSettings = fallbackSettings,
+  filters: LeadFilters = {},
+): Array<RankedLeadOpportunity<TLead>> {
+  return leads
+    .map((lead) => {
+      const underwriting = underwriteDeal(leadToDealInput(lead, settings), settings, [], lead.market as MarketMetricInput, "conservative");
+      const score = scoreLead(lead);
+
+      return {
+        lead,
+        score,
+        leadScore: score,
+        underwriting,
+        rankScore: rankOpportunityScore(score, underwriting),
+        rankingScore: rankOpportunityScore(score, underwriting),
+      };
+    })
+    .filter((opportunity) => leadPassesFilters(opportunity, filters))
+    .sort((a, b) => b.rankingScore - a.rankingScore);
+}
+
+export const rankLeadOpportunities = rankLeads;

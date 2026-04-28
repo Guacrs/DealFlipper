@@ -52,7 +52,7 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
       interestRate: deal?.interestRate ?? 12,
       loanPoints: deal?.loanPoints ?? 2,
       downPaymentPercentage: deal?.downPaymentPercentage ?? 20,
-      status: deal?.pipelineStage ?? "New",
+      status: deal?.pipelineStage ?? "Lead",
       notes: deal?.notes ?? "",
     };
   }, [deal]);
@@ -133,7 +133,7 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
           <label className={labelClass}>
             Pipeline status
             <select className={inputClass} name="status" defaultValue={defaults.status}>
-              <option value="New">New</option>
+              <option value="Lead">Lead</option>
               <option value="Analyzing">Analyzing</option>
               <option value="Offer">Offer</option>
               <option value="Closed">Closed</option>

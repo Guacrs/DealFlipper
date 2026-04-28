@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { Badge, scoreTone } from "@/components/Badge";
-import { scoreLead } from "@/lib/leadScoring";
+import { rankLeadOpportunities } from "@/lib/leadScoring";
 import { formatCurrency } from "@/lib/format";
-import { getLeads } from "@/lib/deals";
+import { getLeads, getSettings } from "@/lib/deals";
+import { settingsToUnderwritingSettings } from "@/lib/mappers";
 
 export default async function DealFinderPage() {
-  const leads = await getLeads();
+  const [leads, settings] = await Promise.all([getLeads(), getSettings()]);
+  const rankedLeads = rankLeadOpportunities(leads, settingsToUnderwritingSettings(settings));
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -42,9 +44,7 @@ export default async function DealFinderPage() {
       </section>
 
       <section className="mt-6 grid gap-4">
-        {leads.map((lead) => {
-          const scored = scoreLead(lead);
-
+        {rankedLeads.map(({ lead, leadScore: scored, underwriting, rankScore }) => {
           return (
             <article key={lead.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
@@ -52,6 +52,8 @@ export default async function DealFinderPage() {
                   <div className="flex flex-wrap gap-2">
                     <Badge tone="slate">{lead.source.replace("_", " ")}</Badge>
                     <Badge tone={scoreTone(scored.opportunityScore)}>Opportunity {scored.opportunityScore}/100</Badge>
+                    <Badge tone={scoreTone(underwriting.dealScore)}>Deal {underwriting.dealScore}/100</Badge>
+                    <Badge tone={scoreTone(rankScore)}>Rank {rankScore}/100</Badge>
                   </div>
                   <h2 className="mt-3 text-xl font-bold text-slate-950">{lead.property.address}</h2>
                   <p className="text-sm text-slate-500">
@@ -61,8 +63,8 @@ export default async function DealFinderPage() {
                 <div className="grid grid-cols-2 gap-3 text-sm md:min-w-96">
                   <Metric label="List price" value={formatCurrency(lead.askingPrice ?? 0)} />
                   <Metric label="Est. ARV" value={formatCurrency(lead.estimatedArv ?? 0)} />
-                  <Metric label="Margin potential" value={`${scored.marginPotential}/45`} />
-                  <Metric label="Liquidity" value={`${scored.demandLiquidity}/30`} />
+                  <Metric label="ARV gap" value={`${scored.arvGapPercent.toFixed(1)}%`} />
+                  <Metric label="Final max offer" value={formatCurrency(underwriting.finalMaxOffer)} />
                 </div>
               </div>
               <div className="mt-4 grid gap-3 md:grid-cols-2">
