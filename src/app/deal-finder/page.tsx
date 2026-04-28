@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Badge, scoreTone } from "@/components/Badge";
+import { deriveActionLabel } from "@/lib/actionLayer";
 import { rankLeadOpportunities } from "@/lib/leadScoring";
 import { formatCurrency } from "@/lib/format";
 import { getLeads, getSettings } from "@/lib/deals";
@@ -49,12 +50,20 @@ export default async function DealFinderPage() {
             <article key={lead.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
                 <div>
+                  {(() => {
+                    const actionLabel = deriveActionLabel(underwriting);
+                    return (
                   <div className="flex flex-wrap gap-2">
                     <Badge tone="slate">{lead.source.replace("_", " ")}</Badge>
                     <Badge tone={scoreTone(scored.opportunityScore)}>Opportunity {scored.opportunityScore}/100</Badge>
                     <Badge tone={scoreTone(underwriting.dealScore)}>Deal {underwriting.dealScore}/100</Badge>
                     <Badge tone={scoreTone(rankScore)}>Rank {rankScore}/100</Badge>
+                    <Badge tone={actionLabel === "Call" ? "green" : actionLabel === "Offer" ? "blue" : actionLabel === "Review" ? "yellow" : "red"}>
+                      {actionLabel}
+                    </Badge>
                   </div>
+                    );
+                  })()}
                   <h2 className="mt-3 text-xl font-bold text-slate-950">{lead.property.address}</h2>
                   <p className="text-sm text-slate-500">
                     {lead.property.city}, {lead.property.stateProvince} {lead.property.postalCode}

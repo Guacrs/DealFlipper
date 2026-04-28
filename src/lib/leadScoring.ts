@@ -113,7 +113,10 @@ export function scoreLead(lead: LeadInput): LeadScore {
 
   // ARV gap is the primary lead quality signal; full credit requires a 35%+ discount to ARV.
   const arvGapPercent = arv > 0 ? ((arv - price) / arv) * 100 : 0;
-  const arvGapScore = clamp((arvGapPercent / 35) * 45, 0, 45);
+  const baseArvGapScore = clamp((arvGapPercent / 35) * 45, 0, 45);
+  const arvGapPenalty = arvGapPercent < 15 ? 12 : 0;
+  const arvGapBoost = arvGapPercent > 30 ? 8 : 0;
+  const arvGapScore = clamp(baseArvGapScore - arvGapPenalty + arvGapBoost, 0, 45);
 
   // DOM score rewards enough market exposure to create seller motivation, but penalizes stale inventory.
   const dom = lead.daysOnMarket ?? 0;
@@ -148,6 +151,10 @@ export function scoreLead(lead: LeadInput): LeadScore {
 
 export function leadToDealInput(lead: LeadInput, settings: UnderwritingSettings = fallbackSettings): DealInput {
   const property = lead.property;
+  const normalizedSqft = property?.squareFootage && property.squareFootage > 0 ? property.squareFootage : 1500;
+  const normalizedArv = lead.estimatedArv && lead.estimatedArv > 0
+    ? lead.estimatedArv
+    : (lead.askingPrice && lead.askingPrice > 0 ? lead.askingPrice * 1.2 : null);
 
   return {
     propertyAddress: property?.address ?? "Unknown lead",
@@ -156,11 +163,11 @@ export function leadToDealInput(lead: LeadInput, settings: UnderwritingSettings 
     postalCode: property?.postalCode ?? null,
     country: property?.country ?? "USA",
     askingPrice: lead.askingPrice ?? 0,
-    squareFootage: property?.squareFootage ?? null,
+    squareFootage: normalizedSqft,
     beds: property?.beds ?? null,
     baths: property?.baths ?? null,
     yearBuilt: property?.yearBuilt ?? null,
-    estimatedArv: lead.estimatedArv ?? null,
+    estimatedArv: normalizedArv,
     rehabLevel: "medium",
     manualRehabEstimate: null,
     holdingPeriodMonths: settings.defaultHoldingMonths,

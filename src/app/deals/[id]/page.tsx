@@ -4,6 +4,7 @@ import { addComparableSale } from "@/app/actions";
 import { Badge, recommendationTone, scoreTone } from "@/components/Badge";
 import { CompForm } from "@/components/CompForm";
 import { StatCard } from "@/components/StatCard";
+import { deriveActionLabel } from "@/lib/actionLayer";
 import { analyzeDeal } from "@/lib/analysis";
 import { getDeal, getSettings } from "@/lib/deals";
 import { formatCurrency, formatNumber, formatPercent } from "@/lib/format";
@@ -26,6 +27,14 @@ export default async function DealAnalysisPage({ params }: PageProps) {
   const underwritingSettings = settingsToUnderwritingSettings(settings);
   const market = await marketToUnderwritingInput(deal);
   const analysis = analyzeDeal(dealToUnderwritingInput(deal), underwritingSettings, compsToUnderwritingInput(deal), market);
+  const actionLabel = deriveActionLabel(analysis);
+  const cta = actionLabel === "Call"
+    ? { label: "Call Seller", tone: "bg-emerald-600 hover:bg-emerald-500" }
+    : actionLabel === "Offer"
+      ? { label: "Make Offer", tone: "bg-sky-600 hover:bg-sky-500" }
+      : actionLabel === "Review"
+        ? { label: "Review Info", tone: "bg-amber-600 hover:bg-amber-500" }
+        : { label: "Pass Deal", tone: "bg-rose-600 hover:bg-rose-500" };
   const property = deal.property;
 
   return (
@@ -42,9 +51,18 @@ export default async function DealAnalysisPage({ params }: PageProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Badge tone={actionLabel === "Call" ? "green" : actionLabel === "Offer" ? "blue" : actionLabel === "Review" ? "yellow" : "red"}>
+            Action: {actionLabel}
+          </Badge>
           <Badge tone={recommendationTone(analysis.recommendation)}>{analysis.recommendation}</Badge>
           <Badge tone={scoreTone(analysis.dealScore)}>Deal {analysis.dealScore}/100</Badge>
           <Badge tone={scoreTone(analysis.confidenceScore)}>Confidence {analysis.confidenceScore}/100</Badge>
+          <button
+            type="button"
+            className={`rounded-full px-4 py-2 text-sm font-semibold text-white ${cta.tone}`}
+          >
+            {cta.label}
+          </button>
           <Link className="rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800" href={`/deals/${deal.id}/report`}>
             Investment Summary
           </Link>
