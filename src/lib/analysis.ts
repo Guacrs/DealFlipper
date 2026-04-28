@@ -141,10 +141,29 @@ export type LiquidityAdjustedArv = {
   adjustmentReasons: string[];
 };
 
+export type AssumptionType = "ARV" | "Rehab" | "Hold" | "Liquidity";
+
+export type DealAssumption = {
+  type: AssumptionType;
+  value: number;
+  confidence: number;
+};
+
+export type AssumptionStressTest = {
+  assumptionType: AssumptionType;
+  label: string;
+  value: number;
+  projectedNetProfit: number;
+  roi: number;
+  profitImpact: number;
+  roiImpact: number;
+};
+
 export type DealDecisionInput = {
   baseRecommendation: Recommendation;
   projectedNetProfit: number;
   worstCaseProfit: number;
+  fragilityScore?: number;
   confidenceScore: number;
   hasArv: boolean;
   compCount: number;
@@ -185,6 +204,10 @@ export type UnderwritingSnapshot = {
   finalRecommendation: Recommendation;
   hardStopReasons: string[];
   warningReasons: string[];
+  assumptions: DealAssumption[];
+  assumptionStressTests: AssumptionStressTest[];
+  fragilityScore: number;
+  dealExplanation: string;
 };
 
 export type UnderwritingSummary = {
@@ -215,6 +238,10 @@ export type UnderwritingSummary = {
   recommendation: Recommendation;
   hardStopReasons: string[];
   warningReasons: string[];
+  assumptions: DealAssumption[];
+  assumptionStressTests: AssumptionStressTest[];
+  fragilityScore: number;
+  dealExplanation: string;
   riskFlags: RiskFlag[];
   underwritingSnapshot: UnderwritingSnapshot;
   summary: {
@@ -470,13 +497,19 @@ export function evaluateDealDecision(summary: DealDecisionInput): DealDecision {
   if (summary.market && summary.market.averageDaysOnMarket > 75) warningReasons.push("Market average days on market above 75");
   if (summary.roi < summary.targetRoiPercent) warningReasons.push("ROI below target");
   if (summary.projectedNetProfit < summary.minimumProfit) warningReasons.push("Projected profit below minimum profit threshold");
+  if (summary.fragilityScore && summary.fragilityScore > 70) warningReasons.push("Fragility score above 70");
 
   let recommendation = hardStopReasons.length > 0 ? "Pass" : summary.baseRecommendation;
-  if (summary.worstCaseProfit < 0 && summary.confidenceScore < 70) {
+  if (summary.fragilityScore && summary.fragilityScore > 85) {
+    recommendation = "Pass";
+    hardStopReasons.push("Fragility score above 85");
+  } else if (summary.worstCaseProfit < 0 && summary.confidenceScore < 70) {
     recommendation = "Pass";
     if (!hardStopReasons.includes("Worst-case profit is negative with confidence below 70")) {
       hardStopReasons.push("Worst-case profit is negative with confidence below 70");
     }
+  } else if (summary.fragilityScore && summary.fragilityScore > 70) {
+    recommendation = downgradeRecommendation(recommendation);
   } else if (hardStopReasons.length === 0 && warningReasons.length >= 3) {
     recommendation = downgradeRecommendation(recommendation);
   }
@@ -546,6 +579,73 @@ function scenario(deal: DealInput, settings: UnderwritingSettings, label: string
   };
 }
 
+function extractAssumptions(
+  arv: number,
+  rehabEstimate: number,
+  holdingMonths: number,
+  compArv: CompArvSummary,
+  market: MarketMetricInput,
+  liquidityAdjustment: LiquidityAdjustedArv,
+): DealAssumption[] {
+  const arvConfidence = compArv.calculatedArv ? clamp(compArv.confidence - Math.max(liquidityAdjustment.liquidityAdjustmentPercent * 2, 0)) : 25;
+  const rehabConfidence = rehabEstimate > 0 ? 65 : 20;
+  const holdingConfidence = holdingMonths > 0 ? clamp(85 - Math.max(holdingMonths - 6, 0) * 6) : 20;
+  const liquidityConfidence = market ? clamp(90 - liquidityAdjustment.liquidityAdjustmentPercent * 5) : 45;
+
+  return [
+    { type: "ARV", value: arv, confidence: Math.round(arvConfidence) },
+    { type: "Rehab", value: rehabEstimate, confidence: Math.round(rehabConfidence) },
+    { type: "Hold", value: holdingMonths, confidence: Math.round(holdingConfidence) },
+    { type: "Liquidity", value: liquidityAdjustment.liquidityAdjustmentPercent, confidence: Math.round(liquidityConfidence) },
+  ];
+}
+
+function stressTestAssumptions(deal: DealInput, settings: UnderwritingSettings, base: OfferAnalysis, arv: number, rehabEstimate: number): AssumptionStressTest[] {
+  const run = (assumption: AssumptionType, label: string, stressedArv: number, stressedRehab: number, holdMonths = deal.holdingPeriodMonths) => {
+    const stressedDeal = { ...deal, holdingPeriodMonths: Math.max(1, holdMonths) };
+    const result = analyzeOffer(stressedDeal, settings, stressedDeal.askingPrice, stressedArv, stressedRehab);
+    return {
+      assumptionType: assumption,
+      label,
+      value: assumption === "ARV" ? stressedArv : assumption === "Rehab" ? stressedRehab : holdMonths,
+      projectedNetProfit: result.projectedNetProfit,
+      roi: result.roi,
+      profitImpact: result.projectedNetProfit - base.projectedNetProfit,
+      roiImpact: result.roi - base.roi,
+    };
+  };
+
+  return [
+    run("ARV", "ARV -5%", arv * 0.95, rehabEstimate),
+    run("ARV", "ARV -10%", arv * 0.9, rehabEstimate),
+    run("ARV", "ARV -15%", arv * 0.85, rehabEstimate),
+    run("Rehab", "Rehab +10%", arv, rehabEstimate * 1.1),
+    run("Rehab", "Rehab +20%", arv, rehabEstimate * 1.2),
+    run("Hold", "Hold +2 months", arv, rehabEstimate, deal.holdingPeriodMonths + 2),
+    run("Hold", "Hold +4 months", arv, rehabEstimate, deal.holdingPeriodMonths + 4),
+  ];
+}
+
+function calculateFragilityScore(base: OfferAnalysis, stressTests: AssumptionStressTest[], worstCaseProfit: number) {
+  const negativeScenarioCount = stressTests.filter((test) => test.projectedNetProfit < 0).length;
+  const smallChangeKillsProfit = stressTests.some((test) => ["ARV -5%", "Rehab +10%", "Hold +2 months"].includes(test.label) && test.projectedNetProfit < 0);
+  const arvDownside = stressTests
+    .filter((test) => test.assumptionType === "ARV")
+    .reduce((maxImpact, test) => Math.max(maxImpact, Math.abs(test.profitImpact)), 0);
+  const arvSensitivity = base.projectedNetProfit > 0 ? clamp((arvDownside / base.projectedNetProfit) * 35, 0, 35) : 35;
+  const negativeScore = clamp(negativeScenarioCount * 10, 0, 35);
+  const killScore = smallChangeKillsProfit ? 25 : 0;
+  const worstCaseScore = worstCaseProfit < 0 ? 20 : 0;
+
+  return Math.round(clamp(arvSensitivity + negativeScore + killScore + worstCaseScore));
+}
+
+function buildDealExplanation(arv: number, rehabEstimate: number, breakEvenSalePrice: number, projectedProfit: number) {
+  const minimumArvToWork = Math.max(breakEvenSalePrice + Math.max(projectedProfit, 0) * 0.25, 0);
+  const maxRehabToWork = Math.max(rehabEstimate + projectedProfit, 0);
+  return `Deal works ONLY if ARV holds above ${Math.round(minimumArvToWork).toLocaleString()} and rehab stays below ${Math.round(maxRehabToWork).toLocaleString()}.`;
+}
+
 export function underwriteDeal(
   deal: DealInput,
   settings: UnderwritingSettings = fallbackSettings,
@@ -589,10 +689,16 @@ export function underwriteDeal(
   const uncappedDealScore = baseDealScore * confidenceFactor;
   const dealScore = applyDealScoreCaps(uncappedDealScore, confidenceScore, compArv.compCount, worstCaseProfit);
   const scoreRecommendation: Recommendation = dealScore >= 75 && riskScore < 55 ? "Offer" : dealScore >= 50 ? "Review" : "Pass";
+  const assumptions = extractAssumptions(arv, rehabEstimate, modeAdjustedDeal.holdingPeriodMonths, compArv, market, liquidityAdjustment);
+  const assumptionStressTests = stressTestAssumptions(modeAdjustedDeal, settings, baseOfferAnalysis, arv, rehabEstimate);
+  const fragilityScore = calculateFragilityScore(baseOfferAnalysis, assumptionStressTests, worstCaseProfit);
+  const fragilityWarningReasons = fragilityScore > 70 ? [`Fragility score above 70 (${fragilityScore})`] : [];
+  const dealExplanation = buildDealExplanation(arv, rehabEstimate, baseOfferAnalysis.breakEvenSalePrice, baseOfferAnalysis.projectedNetProfit);
   const decision = evaluateDealDecision({
     baseRecommendation: scoreRecommendation,
     projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
     worstCaseProfit,
+    fragilityScore,
     confidenceScore,
     hasArv: Boolean(deal.estimatedArv && deal.estimatedArv > 0),
     compCount: compArv.compCount,
@@ -604,6 +710,7 @@ export function underwriteDeal(
     roi: baseOfferAnalysis.roi,
     targetRoiPercent: settings.targetRoiPercent,
     minimumProfit: settings.minimumProfit,
+    warningReasons: fragilityWarningReasons,
   });
   const recommendation = decision.recommendation;
   const maxOffer65 = confidenceAdjustedMaxOffers[`${settings.arvRuleLowPercent}% ARV`] ?? 0;
@@ -639,6 +746,10 @@ export function underwriteDeal(
     finalRecommendation: recommendation,
     hardStopReasons: decision.hardStopReasons,
     warningReasons: decision.warningReasons,
+    assumptions,
+    assumptionStressTests,
+    fragilityScore,
+    dealExplanation,
   };
 
   return {
@@ -669,6 +780,10 @@ export function underwriteDeal(
     recommendation,
     hardStopReasons: decision.hardStopReasons,
     warningReasons: decision.warningReasons,
+    assumptions,
+    assumptionStressTests,
+    fragilityScore,
+    dealExplanation,
     riskFlags,
     underwritingSnapshot,
     summary: {
