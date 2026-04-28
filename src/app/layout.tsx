@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FlipScope",
-  description: "Local-first house flip deal analysis.",
+  title: "FlipScope Underwriting",
+  description: "Local-first real estate underwriting and lead discovery platform.",
 };
 
 export default function RootLayout({

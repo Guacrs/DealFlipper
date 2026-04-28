@@ -10,7 +10,7 @@ export default function NewDealPage() {
       </Link>
       <div className="mb-6 mt-3">
         <h1 className="text-3xl font-bold tracking-tight text-slate-950">New deal</h1>
-        <p className="mt-2 text-slate-600">Capture the property, rehab, financing, and exit assumptions for a flip analysis.</p>
+        <p className="mt-2 text-slate-600">Capture normalized property data, pipeline status, and deal assumptions for underwriting.</p>
       </div>
       <DealForm action={createDeal} submitLabel="Create deal" />
     </main>

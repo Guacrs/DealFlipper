@@ -7,17 +7,76 @@ datasource db {
   provider = "sqlite"
 }
 
+model User {
+  id        String        @id @default(cuid())
+  name      String
+  email     String        @unique
+  settings  UserSettings?
+  properties Property[]
+  deals     Deal[]
+  leads     Lead[]
+  comps     ComparableSale[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+model UserSettings {
+  id                       String   @id @default(cuid())
+  userId                   String   @unique
+  rehabLightPerSqft        Float    @default(20)
+  rehabMediumPerSqft       Float    @default(40)
+  rehabHeavyPerSqft        Float    @default(65)
+  rehabGutPerSqft          Float    @default(90)
+  targetRoiPercent         Float    @default(15)
+  minimumProfit            Float    @default(25000)
+  arvRulePercentages       String   @default("65,70,75")
+  defaultHoldingMonths     Int      @default(6)
+  monthlyHoldingCost       Float    @default(750)
+  hardMoneyInterestRate    Float    @default(12)
+  hardMoneyPoints          Float    @default(2)
+  privateLoanInterestRate  Float    @default(10)
+  privateLoanPoints        Float    @default(1)
+  defaultDownPaymentPercent Float   @default(20)
+  defaultClosingCostPercent Float   @default(2)
+  defaultSellingCostPercent Float   @default(6)
+  defaultContingencyPercent Float   @default(10)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Property {
+  id            String   @id @default(cuid())
+  userId        String
+  address       String
+  city          String
+  stateProvince String
+  country       String
+  postalCode    String
+  squareFootage Int?
+  beds          Int?
+  baths         Float?
+  yearBuilt     Int?
+  propertyType  String   @default("single_family")
+  condition     String?
+  estimatedValue Float?
+  latitude      Float?
+  longitude     Float?
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  marketMetric  MarketMetrics? @relation(fields: [postalCode], references: [postalCode])
+  deals         Deal[]
+  leads         Lead[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
 model Deal {
   id                          String   @id @default(cuid())
-  propertyAddress             String
-  city                        String
-  stateProvince               String
-  country                     String
+  userId                      String
+  propertyId                  String
+  title                       String?
+  pipelineStage               String   @default("new")
   askingPrice                 Float
-  squareFootage               Int?
-  beds                        Int?
-  baths                       Float?
-  yearBuilt                   Int?
   estimatedArv                Float?
   rehabLevel                  String
   manualRehabEstimate         Float?
@@ -30,6 +89,67 @@ model Deal {
   sellingCostPercentage       Float    @default(6)
   contingencyPercentage       Float    @default(10)
   notes                       String?
+  comparableSales             ComparableSale[]
+  user                        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property                    Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
+}
+
+model ComparableSale {
+  id              String   @id @default(cuid())
+  userId          String
+  dealId          String
+  address         String
+  soldPrice       Float
+  soldDate        DateTime
+  squareFootage   Int?
+  beds            Int?
+  baths           Float?
+  distanceMiles   Float
+  adjustments     Float    @default(0)
+  adjustedValue   Float?
+  notes           String?
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deal            Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Lead {
+  id                  String   @id @default(cuid())
+  userId              String
+  propertyId          String
+  source              String
+  status              String   @default("new")
+  askingPrice         Float?
+  estimatedEquity     Float?
+  estimatedArv        Float?
+  daysOnMarket        Int?
+  distressSignals     String
+  riskFlags           String
+  opportunityScore    Float    @default(0)
+  notes               String?
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property            Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model MarketMetrics {
+  id                   String   @id @default(cuid())
+  postalCode           String   @unique
+  city                 String
+  stateProvince        String
+  country              String   @default("USA")
+  medianPricePerSqft   Float
+  averageDaysOnMarket  Int
+  priceTrendPercent    Float
+  averageRent          Float
+  liquidityScore       Float
+  riskLevel            String
+  updatedForMonth      String   @default("2026-04")
+  properties           Property[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 }

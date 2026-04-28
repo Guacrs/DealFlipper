@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { useFormStatus } from "react-dom";
-import { defaultAssumptions, type FinancingType, type RehabLevel } from "@/lib/analysis";
 import type { DealRecord } from "@/lib/deals";
 
 type DealFormProps = {
@@ -18,6 +17,7 @@ const labelClass = "text-sm font-semibold text-slate-700";
 
 function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
+
   return (
     <button
       type="submit"
@@ -30,41 +30,41 @@ function SubmitButton({ label }: { label: string }) {
 }
 
 export function DealForm({ deal, action, submitLabel }: DealFormProps) {
-  const defaults = useMemo(
-    () => ({
-      propertyAddress: deal?.propertyAddress ?? "",
-      city: deal?.city ?? "",
-      stateProvince: deal?.stateProvince ?? "",
-      country: deal?.country ?? "USA",
+  const defaults = useMemo(() => {
+    const property = deal?.property;
+
+    return {
+      address: property?.address ?? "",
+      city: property?.city ?? "",
+      stateProvince: property?.stateProvince ?? "",
+      postalCode: property?.postalCode ?? "",
+      country: property?.country ?? "USA",
+      squareFootage: property?.squareFootage ?? "",
+      beds: property?.beds ?? "",
+      baths: property?.baths ?? "",
+      yearBuilt: property?.yearBuilt ?? "",
       askingPrice: deal?.askingPrice ?? "",
-      squareFootage: deal?.squareFootage ?? "",
-      beds: deal?.beds ?? "",
-      baths: deal?.baths ?? "",
-      yearBuilt: deal?.yearBuilt ?? "",
       estimatedArv: deal?.estimatedArv ?? "",
-      rehabLevel: (deal?.rehabLevel ?? "moderate") as RehabLevel,
+      rehabLevel: deal?.rehabLevel ?? "medium",
       manualRehabEstimate: deal?.manualRehabEstimate ?? "",
-      expectedHoldingPeriodMonths: deal?.expectedHoldingPeriodMonths ?? defaultAssumptions.holdingPeriodMonths,
-      financingType: (deal?.financingType ?? "hard_money") as FinancingType,
-      interestRate: deal?.interestRate ?? defaultAssumptions.hardMoneyInterestRate,
-      loanPoints: deal?.loanPoints ?? defaultAssumptions.hardMoneyPoints,
+      expectedHoldingPeriodMonths: deal?.expectedHoldingPeriodMonths ?? 6,
+      financingType: deal?.financingType ?? "hard_money",
+      interestRate: deal?.interestRate ?? 12,
+      loanPoints: deal?.loanPoints ?? 2,
       downPaymentPercentage: deal?.downPaymentPercentage ?? 20,
-      closingCostPercentage: deal?.closingCostPercentage ?? defaultAssumptions.closingCostPercent,
-      sellingCostPercentage: deal?.sellingCostPercentage ?? defaultAssumptions.sellingCostPercent,
-      contingencyPercentage: deal?.contingencyPercentage ?? defaultAssumptions.contingencyPercent,
+      status: deal?.pipelineStage ?? "New",
       notes: deal?.notes ?? "",
-    }),
-    [deal],
-  );
+    };
+  }, [deal]);
 
   return (
     <form action={action} className="space-y-8">
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-xl font-bold text-slate-950">Property details</h2>
+        <h2 className="text-xl font-bold text-slate-950">Property profile</h2>
         <div className="mt-5 grid gap-5 md:grid-cols-2">
           <label className={`${labelClass} md:col-span-2`}>
             Property address
-            <input className={inputClass} name="propertyAddress" required defaultValue={defaults.propertyAddress} />
+            <input className={inputClass} name="address" required defaultValue={defaults.address} />
           </label>
           <label className={labelClass}>
             City
@@ -73,6 +73,10 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
           <label className={labelClass}>
             State / province
             <input className={inputClass} name="stateProvince" required defaultValue={defaults.stateProvince} />
+          </label>
+          <label className={labelClass}>
+            ZIP / postal code
+            <input className={inputClass} name="postalCode" required defaultValue={defaults.postalCode} />
           </label>
           <label className={labelClass}>
             Country
@@ -98,23 +102,24 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
       </section>
 
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-xl font-bold text-slate-950">Deal assumptions</h2>
+        <h2 className="text-xl font-bold text-slate-950">Underwriting assumptions</h2>
+        <p className="mt-1 text-sm text-slate-500">Global defaults live in UserSettings; deal-level fields override only where necessary.</p>
         <div className="mt-5 grid gap-5 md:grid-cols-2">
           <label className={labelClass}>
             Asking price
             <input className={inputClass} name="askingPrice" type="number" min="0" required defaultValue={defaults.askingPrice} />
           </label>
           <label className={labelClass}>
-            Estimated ARV
+            Analyst ARV override
             <input className={inputClass} name="estimatedArv" type="number" min="0" defaultValue={defaults.estimatedArv} />
           </label>
           <label className={labelClass}>
             Rehab level
             <select className={inputClass} name="rehabLevel" defaultValue={defaults.rehabLevel}>
-              <option value="cosmetic">Cosmetic - $20/sqft</option>
-              <option value="moderate">Moderate - $40/sqft</option>
-              <option value="heavy">Heavy - $65/sqft</option>
-              <option value="gut_job">Gut job - $90/sqft</option>
+              <option value="light">Light</option>
+              <option value="medium">Medium</option>
+              <option value="heavy">Heavy</option>
+              <option value="gut">Gut</option>
             </select>
           </label>
           <label className={labelClass}>
@@ -122,8 +127,18 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
             <input className={inputClass} name="manualRehabEstimate" type="number" min="0" defaultValue={defaults.manualRehabEstimate} />
           </label>
           <label className={labelClass}>
-            Expected holding period (months)
+            Holding period (months)
             <input className={inputClass} name="expectedHoldingPeriodMonths" type="number" min="0" required defaultValue={defaults.expectedHoldingPeriodMonths} />
+          </label>
+          <label className={labelClass}>
+            Pipeline status
+            <select className={inputClass} name="status" defaultValue={defaults.status}>
+              <option value="New">New</option>
+              <option value="Analyzing">Analyzing</option>
+              <option value="Offer">Offer</option>
+              <option value="Closed">Closed</option>
+              <option value="Passed">Passed</option>
+            </select>
           </label>
           <label className={labelClass}>
             Financing type
@@ -144,18 +159,6 @@ export function DealForm({ deal, action, submitLabel }: DealFormProps) {
           <label className={labelClass}>
             Down payment %
             <input className={inputClass} name="downPaymentPercentage" type="number" min="0" max="100" step="0.01" required defaultValue={defaults.downPaymentPercentage} />
-          </label>
-          <label className={labelClass}>
-            Closing cost %
-            <input className={inputClass} name="closingCostPercentage" type="number" min="0" step="0.01" required defaultValue={defaults.closingCostPercentage} />
-          </label>
-          <label className={labelClass}>
-            Selling cost %
-            <input className={inputClass} name="sellingCostPercentage" type="number" min="0" max="99" step="0.01" required defaultValue={defaults.sellingCostPercentage} />
-          </label>
-          <label className={labelClass}>
-            Contingency %
-            <input className={inputClass} name="contingencyPercentage" type="number" min="0" step="0.01" required defaultValue={defaults.contingencyPercentage} />
           </label>
           <label className={`${labelClass} md:col-span-2`}>
             Notes
