@@ -88,12 +88,12 @@ export default async function DashboardPage() {
                           <p className="font-bold">{formatCurrency(analysis.projectedNetProfit)}</p>
                         </div>
                         <div>
-                          <p className="text-slate-500">Max offer</p>
-                          <p className="font-bold">{formatCurrency(analysis.maxOffers["70% ARV"] ?? 0)}</p>
+                          <p className="text-slate-500">Safe max offer</p>
+                          <p className="font-bold">{formatCurrency(analysis.confidenceAdjustedMaxOffer)}</p>
                         </div>
                         <div>
-                          <p className="text-slate-500">ROI</p>
-                          <p className="font-bold">{formatPercent(analysis.roi)}</p>
+                          <p className="text-slate-500">Annualized ROI</p>
+                          <p className="font-bold">{formatPercent(analysis.annualizedROI)}</p>
                         </div>
                         <div>
                           <p className="text-slate-500">Confidence</p>
@@ -102,6 +102,7 @@ export default async function DashboardPage() {
                       </div>
                       <div className="mt-4 flex flex-wrap gap-2">
                         <Badge tone={recommendationTone(analysis.recommendation)}>{analysis.recommendation}</Badge>
+                        {analysis.hardStopReasons.length > 0 ? <Badge tone="red">{analysis.hardStopReasons.length} hard stop</Badge> : null}
                         <Link className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50" href={`/deals/${deal.id}`}>
                           View
                         </Link>

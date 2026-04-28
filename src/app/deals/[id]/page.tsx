@@ -65,10 +65,35 @@ export default async function DealAnalysisPage({ params }: PageProps) {
       <section id="overview" className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Projected profit" value={formatCurrency(analysis.projectedNetProfit)} tone={analysis.projectedNetProfit >= settings.minimumProfit ? "positive" : "danger"} />
         <StatCard label="ROI" value={formatPercent(analysis.roi)} tone={analysis.roi >= settings.targetRoiPercent ? "positive" : "danger"} />
-        <StatCard label="Max offer" value={formatCurrency(analysis.summary.maxOffer)} tone={deal.askingPrice <= analysis.summary.maxOffer ? "positive" : "danger"} />
+        <StatCard label="Safe max offer" value={formatCurrency(analysis.confidenceAdjustedMaxOffer)} tone={deal.askingPrice <= analysis.confidenceAdjustedMaxOffer ? "positive" : "danger"} />
         <StatCard label="Risk score" value={`${analysis.riskScore}/100`} tone={analysis.riskScore <= 45 ? "positive" : analysis.riskScore <= 65 ? "warning" : "danger"} />
         <StatCard label="ARV confidence" value={`${analysis.arvConfidenceLevel} (${analysis.confidenceScore}/100)`} />
       </section>
+
+      {(analysis.hardStopReasons.length > 0 || analysis.warningReasons.length > 0) ? (
+        <section className="mt-6 grid gap-4 lg:grid-cols-2">
+          <div className="rounded-3xl border border-rose-200 bg-rose-50 p-6">
+            <h2 className="text-lg font-bold text-rose-950">Hard stops</h2>
+            {analysis.hardStopReasons.length ? (
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-rose-800">
+                {analysis.hardStopReasons.map((reason) => <li key={reason}>{reason}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-rose-700">No hard stops triggered.</p>
+            )}
+          </div>
+          <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6">
+            <h2 className="text-lg font-bold text-amber-950">Warnings</h2>
+            {analysis.warningReasons.length ? (
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800">
+                {analysis.warningReasons.map((reason) => <li key={reason}>{reason}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-amber-700">No warning rules triggered.</p>
+            )}
+          </div>
+        </section>
+      ) : null}
 
       <section id="underwriting" className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -76,22 +101,30 @@ export default async function DealAnalysisPage({ params }: PageProps) {
           <div className="mt-5 grid gap-4 md:grid-cols-2">
             {[
               ["Asking price", deal.askingPrice],
-              ["Calculated ARV", analysis.calculatedArv],
+              ["Raw ARV", analysis.rawArv],
+              ["Liquidity-adjusted ARV", analysis.liquidityAdjustedArv],
               ["Rehab estimate", analysis.rehabEstimate],
               ["Closing costs", analysis.closingCosts],
               ["Holding costs", analysis.holdingCosts],
               ["Financing costs", analysis.financingCosts],
               ["Selling costs", analysis.sellingCosts],
               ["Total project cost", analysis.totalProjectCost],
+              ["Annualized ROI", analysis.annualizedROI],
+              ["Monthly profit velocity", analysis.monthlyProfitVelocity],
             ].map(([label, value]) => (
               <div key={String(label)} className="rounded-2xl bg-slate-50 p-4">
                 <p className="text-sm font-medium text-slate-500">{label}</p>
-                <p className="mt-1 text-xl font-bold text-slate-950">{formatCurrency(Number(value))}</p>
+                <p className="mt-1 text-xl font-bold text-slate-950">
+                  {String(label).includes("ROI") ? formatPercent(Number(value)) : formatCurrency(Number(value))}
+                </p>
               </div>
             ))}
           </div>
           <div className="mt-5 rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
             {analysis.underwritingSummary}
+            {analysis.liquidityAdjustmentReasons.length ? (
+              <p className="mt-2">Liquidity adjustment: {analysis.liquidityAdjustmentReasons.join("; ")}.</p>
+            ) : null}
           </div>
         </div>
 
@@ -107,7 +140,7 @@ export default async function DealAnalysisPage({ params }: PageProps) {
                   </Badge>
                 </div>
                 <p className="mt-2 text-sm text-slate-500">
-                  ARV {formatCurrency(scenario.arv)} • Rehab {formatCurrency(scenario.rehabEstimate)} • ROI {formatPercent(scenario.roi)}
+                  ARV {formatCurrency(scenario.arv)} • Rehab {formatCurrency(scenario.rehabEstimate)} • ROI {formatPercent(scenario.roi)} • Annualized {formatPercent(scenario.annualizedROI)}
                 </p>
               </div>
             ))}

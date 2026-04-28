@@ -55,12 +55,14 @@ export default async function ReportPage({ params }: PageProps) {
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard label="Asking price" value={formatCurrency(bundle.deal.askingPrice)} />
-          <StatCard label="ARV range" value={`${formatCurrency(analysis.arvRange.low)} - ${formatCurrency(analysis.arvRange.high)}`} />
+          <StatCard label="Raw ARV range" value={`${formatCurrency(analysis.arvRange.low)} - ${formatCurrency(analysis.arvRange.high)}`} />
+          <StatCard label="Liquidity ARV" value={formatCurrency(analysis.liquidityAdjustedArv)} />
           <StatCard label="Rehab estimate" value={formatCurrency(analysis.rehabEstimate)} />
           <StatCard label="Projected profit" value={formatCurrency(analysis.projectedNetProfit)} tone={analysis.projectedNetProfit >= bundle.settings.minimumProfit ? "positive" : "danger"} />
           <StatCard label="Total cost" value={formatCurrency(analysis.totalProjectCost)} />
           <StatCard label="Max offer" value={formatCurrency(analysis.summary.maxOffer)} />
           <StatCard label="ROI" value={formatPercent(analysis.roi)} />
+          <StatCard label="Annualized ROI" value={formatPercent(analysis.annualizedROI)} />
           <StatCard label="Confidence" value={`${analysis.confidenceScore}/100`} />
         </div>
 
@@ -74,6 +76,14 @@ export default async function ReportPage({ params }: PageProps) {
                 <dd className="font-semibold">{formatCurrency(analysis.breakEvenSalePrice)}</dd>
               </div>
               <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Monthly profit velocity</dt>
+                <dd className="font-semibold">{formatCurrency(analysis.monthlyProfitVelocity)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Worst case profit</dt>
+                <dd className="font-semibold">{formatCurrency(analysis.worstCaseProfit)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
                 <dt className="text-slate-500">Risk score</dt>
                 <dd className="font-semibold">{analysis.riskScore}/100</dd>
               </div>
@@ -85,7 +95,15 @@ export default async function ReportPage({ params }: PageProps) {
           </div>
 
           <div className="rounded-2xl border border-slate-200 p-5">
-            <h2 className="text-lg font-bold text-slate-950">Risk flags</h2>
+            <h2 className="text-lg font-bold text-slate-950">Decision protection</h2>
+            {analysis.hardStopReasons.length ? (
+              <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4">
+                <p className="text-sm font-bold text-rose-800">Hard stops</p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-rose-700">
+                  {analysis.hardStopReasons.map((reason) => <li key={reason}>{reason}</li>)}
+                </ul>
+              </div>
+            ) : null}
             {analysis.riskFlags.length ? (
               <ul className="mt-4 space-y-2">
                 {analysis.riskFlags.map((flag) => (

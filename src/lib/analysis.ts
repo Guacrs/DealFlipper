@@ -110,6 +110,8 @@ export type OfferAnalysis = {
   totalProjectCost: number;
   projectedNetProfit: number;
   roi: number;
+  annualizedROI: number;
+  monthlyProfitVelocity: number;
   breakEvenSalePrice: number;
 };
 
@@ -127,6 +129,58 @@ export type ScenarioResult = {
   rehabEstimate: number;
   projectedNetProfit: number;
   roi: number;
+  annualizedROI: number;
+  monthlyProfitVelocity: number;
+};
+
+export type LiquidityAdjustedArv = {
+  rawArv: number;
+  liquidityAdjustedArv: number;
+  liquidityAdjustmentPercent: number;
+  adjustmentReasons: string[];
+};
+
+export type DealDecisionInput = {
+  baseRecommendation: Recommendation;
+  projectedNetProfit: number;
+  worstCaseProfit: number;
+  confidenceScore: number;
+  hasArv: boolean;
+  compCount: number;
+  askingPrice: number;
+  maxOffer: number;
+  rehabEstimate: number;
+  arv: number;
+  market: MarketMetricInput;
+  roi: number;
+  targetRoiPercent: number;
+  minimumProfit: number;
+};
+
+export type DealDecision = {
+  recommendation: Recommendation;
+  hardStopReasons: string[];
+  warningReasons: string[];
+};
+
+export type UnderwritingSnapshot = {
+  analyzedAt: string;
+  inputs: DealInput;
+  settingsUsed: UnderwritingSettings;
+  rawArv: number;
+  liquidityAdjustedArv: number;
+  rehabEstimate: number;
+  baseOfferAnalysis: OfferAnalysis;
+  maxOffers: Record<string, number>;
+  confidenceAdjustedMaxOffers: Record<string, number>;
+  sensitivity: ScenarioResult[];
+  riskFlags: RiskFlag[];
+  confidenceScore: number;
+  riskScore: number;
+  dealScore: number;
+  finalRecommendation: Recommendation;
+  hardStopReasons: string[];
+  warningReasons: string[];
 };
 
 export type UnderwritingSummary = {
@@ -134,27 +188,45 @@ export type UnderwritingSummary = {
   baseRehabEstimate: number;
   regionMultiplier: number;
   arv: number;
+  rawArv: number;
+  liquidityAdjustedArv: number;
+  liquidityAdjustmentPercent: number;
+  liquidityAdjustmentReasons: string[];
   compArv: CompArvSummary;
   baseOfferAnalysis: OfferAnalysis;
   maxOffers: Record<string, number>;
+  confidenceAdjustedMaxOffers: Record<string, number>;
+  baseMaxOffer: number;
+  confidenceAdjustedMaxOffer: number;
   sensitivity: ScenarioResult[];
   rehabOverruns: ScenarioResult[];
   arvUncertainty: ScenarioResult[];
+  worstCaseProfit: number;
+  worstCaseROI: number;
+  downsideRiskPercent: number;
   dealScore: number;
   riskScore: number;
   confidenceScore: number;
   recommendation: Recommendation;
+  hardStopReasons: string[];
+  warningReasons: string[];
   riskFlags: RiskFlag[];
+  underwritingSnapshot: UnderwritingSnapshot;
   summary: {
     stage: DealStage;
     projectedProfit: number;
     roi: number;
+    annualizedROI: number;
+    monthlyProfitVelocity: number;
     maxOffer: number;
+    baseMaxOffer: number;
     confidence: number;
   };
   underwritingSummary: string;
   projectedNetProfit: number;
   roi: number;
+  annualizedROI: number;
+  monthlyProfitVelocity: number;
   closingCosts: number;
   holdingCosts: number;
   financingCosts: number;
@@ -264,6 +336,46 @@ export function weightedCompDetails(deal: DealInput, comps: Array<ComparableSale
   return rows.map((comp) => ({ ...comp, weight: comp.weight / totalWeight }));
 }
 
+export function calculateLiquidityAdjustedArv(arv: number, market: MarketMetricInput): LiquidityAdjustedArv {
+  const adjustmentReasons: string[] = [];
+  let liquidityAdjustmentPercent = 0;
+
+  if (!market || arv <= 0) {
+    return {
+      rawArv: arv,
+      liquidityAdjustedArv: arv,
+      liquidityAdjustmentPercent,
+      adjustmentReasons,
+    };
+  }
+
+  if (market.averageDaysOnMarket > 120) {
+    liquidityAdjustmentPercent += 8;
+    adjustmentReasons.push("Market DOM above 120 days reduced ARV by 8%");
+  } else if (market.averageDaysOnMarket >= 76) {
+    liquidityAdjustmentPercent += 5;
+    adjustmentReasons.push("Market DOM between 76 and 120 days reduced ARV by 5%");
+  } else if (market.averageDaysOnMarket >= 45) {
+    liquidityAdjustmentPercent += 2;
+    adjustmentReasons.push("Market DOM between 45 and 75 days reduced ARV by 2%");
+  }
+
+  if (market.priceTrendPercent < -5) {
+    liquidityAdjustmentPercent += 6;
+    adjustmentReasons.push("Price trend below -5% reduced ARV by 6%");
+  } else if (market.priceTrendPercent < -2) {
+    liquidityAdjustmentPercent += 3;
+    adjustmentReasons.push("Price trend below -2% reduced ARV by 3%");
+  }
+
+  return {
+    rawArv: arv,
+    liquidityAdjustedArv: arv * (1 - pct(liquidityAdjustmentPercent)),
+    liquidityAdjustmentPercent,
+    adjustmentReasons,
+  };
+}
+
 export function analyzeOffer(
   deal: DealInput,
   settings: UnderwritingSettings,
@@ -294,13 +406,50 @@ export function analyzeOffer(
     ? offerPrice + rehabEstimate + contingencyCosts + closingCosts + holdingCosts + sellingCosts
     : downPayment + rehabEstimate + contingencyCosts + closingCosts + holdingCosts + financingCosts + sellingCosts;
   const roi = cashInvested > 0 ? projectedNetProfit / cashInvested * 100 : 0;
+  const safeHoldMonths = deal.holdingPeriodMonths > 0 ? deal.holdingPeriodMonths : 1;
+  // Annualized ROI formula: simple project ROI normalized by expected hold duration.
+  const annualizedROI = roi * (12 / safeHoldMonths);
+  // Monthly profit velocity formula: projected net profit divided by expected hold duration.
+  const monthlyProfitVelocity = projectedNetProfit / safeHoldMonths;
   // Break-even formula: non-selling costs grossed up by sale-cost percentage.
   const nonSellingCosts = offerPrice + rehabEstimate + contingencyCosts + closingCosts + holdingCosts + financingCosts;
   const breakEvenSalePrice = (deal.sellingCostPercent || settings.defaultSellingCostPercent) >= 100
     ? nonSellingCosts
     : nonSellingCosts / (1 - pct(deal.sellingCostPercent || settings.defaultSellingCostPercent));
 
-  return { offerPrice, closingCosts, contingencyCosts, downPayment, financedAmount, holdingCosts, financingCosts, sellingCosts, totalProjectCost, projectedNetProfit, roi, breakEvenSalePrice };
+  return { offerPrice, closingCosts, contingencyCosts, downPayment, financedAmount, holdingCosts, financingCosts, sellingCosts, totalProjectCost, projectedNetProfit, roi, annualizedROI, monthlyProfitVelocity, breakEvenSalePrice };
+}
+
+export function confidenceMultiplier(confidenceScore: number) {
+  if (confidenceScore >= 80) return 1;
+  if (confidenceScore >= 65) return 0.95;
+  if (confidenceScore >= 50) return 0.9;
+  if (confidenceScore >= 40) return 0.8;
+  return 0;
+}
+
+export function evaluateDealDecision(summary: DealDecisionInput): DealDecision {
+  const hardStopReasons: string[] = [];
+  const warningReasons: string[] = [];
+
+  if (summary.projectedNetProfit < 0) hardStopReasons.push("Projected net profit is negative");
+  if (summary.worstCaseProfit < 0) hardStopReasons.push("Worst-case projected profit is negative");
+  if (summary.confidenceScore < 40) hardStopReasons.push("Confidence score below 40");
+  if (!summary.hasArv && summary.compCount < 3) hardStopReasons.push("ARV is missing and fewer than 3 comps are available");
+  if (summary.maxOffer > 0 && summary.askingPrice > summary.maxOffer * 1.1) hardStopReasons.push("Asking price is more than 10% above confidence-adjusted max offer");
+
+  if (summary.confidenceScore >= 40 && summary.confidenceScore <= 60) warningReasons.push("Confidence score is between 40 and 60");
+  if (summary.compCount < 3) warningReasons.push("Fewer than 3 comparable sales");
+  if (summary.arv > 0 && summary.rehabEstimate > summary.arv * 0.25) warningReasons.push("Rehab estimate above 25% of ARV");
+  if (summary.market && summary.market.averageDaysOnMarket > 75) warningReasons.push("Market average days on market above 75");
+  if (summary.roi < summary.targetRoiPercent) warningReasons.push("ROI below target");
+  if (summary.projectedNetProfit < summary.minimumProfit) warningReasons.push("Projected profit below minimum profit threshold");
+
+  return {
+    recommendation: hardStopReasons.length > 0 ? "Pass" : summary.baseRecommendation,
+    hardStopReasons,
+    warningReasons,
+  };
 }
 
 function solveMaxOffer(deal: DealInput, settings: UnderwritingSettings, arv: number, rehabEstimate: number, rulePercent: number) {
@@ -319,9 +468,33 @@ function solveMaxOffer(deal: DealInput, settings: UnderwritingSettings, arv: num
   return Math.max(low, 0);
 }
 
+export function confidenceOfferMultiplier(confidenceScore: number) {
+  if (confidenceScore >= 80) return 1;
+  if (confidenceScore >= 65) return 0.95;
+  if (confidenceScore >= 50) return 0.9;
+  if (confidenceScore >= 40) return 0.8;
+  return 0;
+}
+
+function applyDealScoreCaps(score: number, confidenceScore: number, compCount: number, worstCaseProfit: number) {
+  let cappedScore = score;
+  if (confidenceScore < 50) cappedScore = Math.min(cappedScore, 60);
+  if (compCount < 3) cappedScore = Math.min(cappedScore, 70);
+  if (worstCaseProfit < 0) cappedScore = Math.min(cappedScore, 65);
+  return Math.round(clamp(cappedScore));
+}
+
 function scenario(deal: DealInput, settings: UnderwritingSettings, label: string, arv: number, rehabEstimate: number): ScenarioResult {
   const result = analyzeOffer(deal, settings, deal.askingPrice, arv, rehabEstimate);
-  return { label, arv, rehabEstimate, projectedNetProfit: result.projectedNetProfit, roi: result.roi };
+  return {
+    label,
+    arv,
+    rehabEstimate,
+    projectedNetProfit: result.projectedNetProfit,
+    roi: result.roi,
+    annualizedROI: result.annualizedROI,
+    monthlyProfitVelocity: result.monthlyProfitVelocity,
+  };
 }
 
 export function underwriteDeal(
@@ -331,70 +504,141 @@ export function underwriteDeal(
   market: MarketMetricInput = null,
 ): UnderwritingSummary {
   const compArv = calculateWeightedCompArv(deal, comps);
-  const arv = compArv.calculatedArv ?? deal.estimatedArv ?? 0;
+  const rawArv = compArv.calculatedArv ?? deal.estimatedArv ?? 0;
+  const liquidityAdjustment = calculateLiquidityAdjustedArv(rawArv, market);
+  const arv = liquidityAdjustment.liquidityAdjustedArv;
   const { rehabEstimate, baseRehabEstimate, regionMultiplier } = calculateRehabEstimate(deal, settings);
   const baseOfferAnalysis = analyzeOffer(deal, settings, deal.askingPrice, arv, rehabEstimate);
   const rulePercents = [settings.arvRuleLowPercent, settings.arvRuleBasePercent, settings.arvRuleHighPercent];
   const maxOffers = Object.fromEntries(rulePercents.map((rule) => [`${rule}% ARV`, solveMaxOffer(deal, settings, arv, rehabEstimate, rule)]));
-  const riskFlags = buildRiskFlags(deal, settings, market, rehabEstimate, maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0, baseOfferAnalysis);
+  const baseMaxOffer = maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
+  const riskFlags = buildRiskFlags(deal, settings, market, rehabEstimate, baseMaxOffer, baseOfferAnalysis);
   const confidenceScore = calculateConfidenceScore(deal, compArv, market);
+  const confidenceMultiplier = confidenceOfferMultiplier(confidenceScore);
+  const confidenceAdjustedMaxOffers = Object.fromEntries(
+    Object.entries(maxOffers).map(([rule, offer]) => [rule, offer * confidenceMultiplier]),
+  );
+  const confidenceAdjustedMaxOffer = confidenceAdjustedMaxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
   const riskScore = calculateRiskScore(riskFlags, market);
-  const dealScore = calculateDealScore(deal, settings, market, baseOfferAnalysis, riskScore, confidenceScore, maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0);
-  const recommendation: Recommendation = dealScore >= 75 && riskScore < 55 ? "Offer" : dealScore >= 50 ? "Review" : "Pass";
-
-  const maxOffer65 = maxOffers[`${settings.arvRuleLowPercent}% ARV`] ?? 0;
-  const maxOffer70 = maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
-  const maxOffer75 = maxOffers[`${settings.arvRuleHighPercent}% ARV`] ?? 0;
+  const sensitivity = [
+    scenario(deal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
+    scenario(deal, settings, "Base case", arv, rehabEstimate),
+    scenario(deal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
+  ];
+  const worstCase = sensitivity.find((item) => item.label === "Worst case") ?? sensitivity[sensitivity.length - 1];
+  const worstCaseProfit = worstCase?.projectedNetProfit ?? 0;
+  const worstCaseROI = worstCase?.roi ?? 0;
+  const downsideRiskPercent = baseOfferAnalysis.projectedNetProfit > 0
+    ? clamp(((baseOfferAnalysis.projectedNetProfit - worstCaseProfit) / baseOfferAnalysis.projectedNetProfit) * 100, 0, 999)
+    : worstCaseProfit < 0 ? 100 : 0;
+  const uncappedDealScore = calculateDealScore(deal, settings, market, baseOfferAnalysis, riskScore, confidenceScore, confidenceAdjustedMaxOffer);
+  const dealScore = applyDealScoreCaps(uncappedDealScore, confidenceScore, compArv.compCount, worstCaseProfit);
+  const scoreRecommendation: Recommendation = dealScore >= 75 && riskScore < 55 ? "Offer" : dealScore >= 50 ? "Review" : "Pass";
+  const decision = evaluateDealDecision({
+    baseRecommendation: scoreRecommendation,
+    projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
+    worstCaseProfit,
+    confidenceScore,
+    hasArv: Boolean(deal.estimatedArv && deal.estimatedArv > 0),
+    compCount: compArv.compCount,
+    askingPrice: deal.askingPrice,
+    maxOffer: baseMaxOffer,
+    rehabEstimate,
+    arv,
+    market,
+    roi: baseOfferAnalysis.roi,
+    targetRoiPercent: settings.targetRoiPercent,
+    minimumProfit: settings.minimumProfit,
+  });
+  const recommendation = decision.recommendation;
+  const maxOffer65 = confidenceAdjustedMaxOffers[`${settings.arvRuleLowPercent}% ARV`] ?? 0;
+  const maxOffer70 = confidenceAdjustedMaxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
+  const maxOffer75 = confidenceAdjustedMaxOffers[`${settings.arvRuleHighPercent}% ARV`] ?? 0;
   const arvConfidenceLevel = confidenceScore >= 75 ? "High" : confidenceScore >= 50 ? "Medium" : "Low";
-  const underwritingSummary = `${recommendation}: projected profit is ${Math.round(baseOfferAnalysis.projectedNetProfit).toLocaleString()} with ${baseOfferAnalysis.roi.toFixed(1)}% ROI, ${riskScore}/100 risk, and ${confidenceScore}/100 confidence.`;
+  const underwritingSummary = `${recommendation}: projected profit is ${Math.round(baseOfferAnalysis.projectedNetProfit).toLocaleString()} with ${baseOfferAnalysis.roi.toFixed(1)}% ROI (${baseOfferAnalysis.annualizedROI.toFixed(1)}% annualized), ${riskScore}/100 risk, ${confidenceScore}/100 confidence, and ${decision.hardStopReasons.length} hard stop(s).`;
+  const rehabOverruns = [
+    scenario(deal, settings, "+10% rehab", arv, rehabEstimate * 1.1),
+    scenario(deal, settings, "+20% rehab", arv, rehabEstimate * 1.2),
+  ];
+  const arvUncertainty = [
+    scenario(deal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
+    scenario(deal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
+  ];
+  const underwritingSnapshot: UnderwritingSnapshot = {
+    analyzedAt: new Date().toISOString(),
+    inputs: deal,
+    settingsUsed: settings,
+    rawArv,
+    liquidityAdjustedArv: arv,
+    rehabEstimate,
+    baseOfferAnalysis,
+    maxOffers,
+    confidenceAdjustedMaxOffers,
+    sensitivity,
+    riskFlags,
+    confidenceScore,
+    riskScore,
+    dealScore,
+    finalRecommendation: recommendation,
+    hardStopReasons: decision.hardStopReasons,
+    warningReasons: decision.warningReasons,
+  };
 
   return {
     rehabEstimate,
     baseRehabEstimate,
     regionMultiplier,
     arv,
+    rawArv,
+    liquidityAdjustedArv: arv,
+    liquidityAdjustmentPercent: liquidityAdjustment.liquidityAdjustmentPercent,
+    liquidityAdjustmentReasons: liquidityAdjustment.adjustmentReasons,
     compArv,
     baseOfferAnalysis,
     maxOffers,
-    sensitivity: [
-      scenario(deal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
-      scenario(deal, settings, "Base case", arv, rehabEstimate),
-      scenario(deal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
-    ],
-    rehabOverruns: [
-      scenario(deal, settings, "+10% rehab", arv, rehabEstimate * 1.1),
-      scenario(deal, settings, "+20% rehab", arv, rehabEstimate * 1.2),
-    ],
-    arvUncertainty: [
-      scenario(deal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
-      scenario(deal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
-    ],
+    confidenceAdjustedMaxOffers,
+    baseMaxOffer,
+    confidenceAdjustedMaxOffer,
+    sensitivity,
+    rehabOverruns,
+    arvUncertainty,
+    worstCaseProfit,
+    worstCaseROI,
+    downsideRiskPercent,
     dealScore,
     riskScore,
     confidenceScore,
     recommendation,
+    hardStopReasons: decision.hardStopReasons,
+    warningReasons: decision.warningReasons,
     riskFlags,
+    underwritingSnapshot,
     summary: {
-      stage: dealScore >= 75 ? "Offer" : riskScore > 70 ? "Passed" : "Analyzing",
+      stage: recommendation === "Offer" ? "Offer" : recommendation === "Pass" ? "Passed" : "Analyzing",
       projectedProfit: baseOfferAnalysis.projectedNetProfit,
       roi: baseOfferAnalysis.roi,
-      maxOffer: maxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0,
+      annualizedROI: baseOfferAnalysis.annualizedROI,
+      monthlyProfitVelocity: baseOfferAnalysis.monthlyProfitVelocity,
+      maxOffer: confidenceAdjustedMaxOffer,
+      baseMaxOffer,
       confidence: confidenceScore,
     },
     underwritingSummary,
     projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
     roi: baseOfferAnalysis.roi,
+    annualizedROI: baseOfferAnalysis.annualizedROI,
+    monthlyProfitVelocity: baseOfferAnalysis.monthlyProfitVelocity,
     closingCosts: baseOfferAnalysis.closingCosts,
     holdingCosts: baseOfferAnalysis.holdingCosts,
     financingCosts: baseOfferAnalysis.financingCosts,
-    sellingCosts: arv * pct(deal.sellingCostPercent || settings.defaultSellingCostPercent),
+    sellingCosts: baseOfferAnalysis.sellingCosts,
     totalProjectCost: baseOfferAnalysis.totalProjectCost,
     breakEvenSalePrice: baseOfferAnalysis.breakEvenSalePrice,
     maxOffer65,
     maxOffer70,
     maxOffer75,
-    arvRange: { low: compArv.lowArv ?? arv * 0.95, high: compArv.highArv ?? arv * 1.05 },
-    calculatedArv: arv,
+    arvRange: { low: compArv.lowArv ?? rawArv * 0.95, high: compArv.highArv ?? rawArv * 1.05 },
+    calculatedArv: rawArv,
     arvConfidenceLevel,
     compAnalysis: { comps: weightedCompDetails(deal, comps) },
   };
@@ -446,16 +690,16 @@ function calculateDealScore(
   confidenceScore: number,
   maxOffer: number,
 ) {
-  const arv = deal.estimatedArv ?? 0;
-  // Profit margin score: rewards profit against ARV, with full credit at 20% margin.
+  const arv = offer.totalProjectCost + offer.projectedNetProfit;
+  // Profit margin score: rewards profit against adjusted ARV, with full credit at 20% margin.
   const profitScore = arv > 0 ? clamp((offer.projectedNetProfit / arv) / 0.2 * 30, 0, 30) : 0;
   // ROI score: full credit at twice the configured target ROI.
   const roiScore = clamp((offer.roi / (settings.targetRoiPercent * 2)) * 20, 0, 20);
-  // Acquisition score: rewards asking price below dynamically solved max offer.
-  const acquisitionScore = maxOffer > 0 ? clamp((maxOffer - deal.askingPrice) / maxOffer * 20 + 10, 0, 15) : 0;
+  // Acquisition score: rewards asking price below the confidence-adjusted max offer without a baseline cushion.
+  const acquisitionScore = maxOffer > 0 ? clamp((maxOffer - deal.askingPrice) / maxOffer * 20, 0, 15) : 0;
   const marketScore = market ? clamp(15 - Math.max(market.averageDaysOnMarket - 45, 0) / 4 + market.priceTrendPercent, 0, 15) : 8;
   const confidenceScorePart = confidenceScore * 0.1;
-  const riskPenalty = riskScore * 0.2;
+  const riskPenalty = riskScore * 0.3;
   return Math.round(clamp(profitScore + roiScore + acquisitionScore + marketScore + confidenceScorePart - riskPenalty));
 }
 
