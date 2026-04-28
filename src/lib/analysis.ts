@@ -141,6 +141,12 @@ export type LiquidityAdjustedArv = {
   adjustmentReasons: string[];
 };
 
+export type ArvTrustAdjustment = {
+  trustedArv: number;
+  trustAdjustmentPercent: number;
+  adjustmentReasons: string[];
+};
+
 export type AssumptionType = "ARV" | "Rehab" | "Hold" | "Liquidity";
 
 export type DealAssumption = {
@@ -191,11 +197,13 @@ export type UnderwritingSnapshot = {
   adjustedInputs: DealInput;
   settingsUsed: UnderwritingSettings;
   rawArv: number;
+  trustedArv: number;
   liquidityAdjustedArv: number;
   rehabEstimate: number;
   baseOfferAnalysis: OfferAnalysis;
   maxOffers: Record<string, number>;
   confidenceAdjustedMaxOffers: Record<string, number>;
+  finalMaxOffer: number;
   sensitivity: ScenarioResult[];
   riskFlags: RiskFlag[];
   confidenceScore: number;
@@ -208,6 +216,9 @@ export type UnderwritingSnapshot = {
   assumptionStressTests: AssumptionStressTest[];
   fragilityScore: number;
   dealExplanation: string;
+  breakEvenArv: number;
+  targetArv: number;
+  worstCaseOutcome: number;
 };
 
 export type UnderwritingSummary = {
@@ -217,6 +228,9 @@ export type UnderwritingSummary = {
   regionMultiplier: number;
   arv: number;
   rawArv: number;
+  trustedArv: number;
+  arvTrustAdjustmentPercent: number;
+  arvTrustAdjustmentReasons: string[];
   liquidityAdjustedArv: number;
   liquidityAdjustmentPercent: number;
   liquidityAdjustmentReasons: string[];
@@ -226,6 +240,8 @@ export type UnderwritingSummary = {
   confidenceAdjustedMaxOffers: Record<string, number>;
   baseMaxOffer: number;
   confidenceAdjustedMaxOffer: number;
+  fragilityMultiplier: number;
+  finalMaxOffer: number;
   sensitivity: ScenarioResult[];
   rehabOverruns: ScenarioResult[];
   arvUncertainty: ScenarioResult[];
@@ -242,6 +258,9 @@ export type UnderwritingSummary = {
   assumptionStressTests: AssumptionStressTest[];
   fragilityScore: number;
   dealExplanation: string;
+  breakEvenArv: number;
+  targetArv: number;
+  worstCaseOutcome: number;
   riskFlags: RiskFlag[];
   underwritingSnapshot: UnderwritingSnapshot;
   summary: {
@@ -252,6 +271,7 @@ export type UnderwritingSummary = {
     monthlyProfitVelocity: number;
     maxOffer: number;
     baseMaxOffer: number;
+    finalMaxOffer: number;
     confidence: number;
     confidenceFactor: number;
   };
@@ -406,6 +426,30 @@ export function calculateLiquidityAdjustedArv(arv: number, market: MarketMetricI
     liquidityAdjustedArv: arv * (1 - pct(liquidityAdjustmentPercent)),
     liquidityAdjustmentPercent,
     adjustmentReasons,
+  };
+}
+
+function calculateArvTrustAdjustment(compArv: CompArvSummary) {
+  if (!compArv.calculatedArv) {
+    return {
+      trustedArvMultiplier: 0.9,
+      arvTrustAdjustmentPercent: 10,
+      arvTrustAdjustmentReasons: ["No comp-based ARV reduced ARV by 10%"],
+    };
+  }
+
+  if (compArv.compCount < 3) {
+    return {
+      trustedArvMultiplier: 0.95,
+      arvTrustAdjustmentPercent: 5,
+      arvTrustAdjustmentReasons: ["Fewer than 3 comps reduced ARV by 5%"],
+    };
+  }
+
+  return {
+    trustedArvMultiplier: 1,
+    arvTrustAdjustmentPercent: 0,
+    arvTrustAdjustmentReasons: [] as string[],
   };
 }
 
@@ -640,10 +684,21 @@ function calculateFragilityScore(base: OfferAnalysis, stressTests: AssumptionStr
   return Math.round(clamp(arvSensitivity + negativeScore + killScore + worstCaseScore));
 }
 
-function buildDealExplanation(arv: number, rehabEstimate: number, breakEvenSalePrice: number, projectedProfit: number) {
-  const minimumArvToWork = Math.max(breakEvenSalePrice + Math.max(projectedProfit, 0) * 0.25, 0);
-  const maxRehabToWork = Math.max(rehabEstimate + projectedProfit, 0);
-  return `Deal works ONLY if ARV holds above ${Math.round(minimumArvToWork).toLocaleString()} and rehab stays below ${Math.round(maxRehabToWork).toLocaleString()}.`;
+function fragilityMultiplier(fragilityScore: number) {
+  // Formula: every 2 fragility points reduce offer by 1%, capped to avoid negative prices.
+  return clamp(1 - fragilityScore / 200, 0, 1);
+}
+
+function applyWorstCasePricingPenalty(offer: number, worstCaseProfit: number) {
+  return worstCaseProfit < 0 ? offer * 0.9 : offer;
+}
+
+function applyFinalOfferDiscounts(offer: number, fragilityScore: number, worstCaseProfit: number) {
+  return applyWorstCasePricingPenalty(offer * fragilityMultiplier(fragilityScore), worstCaseProfit);
+}
+
+function buildDealExplanation(breakEvenSalePrice: number, targetArv: number, worstCaseOutcome: number) {
+  return `Deal breaks below ${Math.round(breakEvenSalePrice).toLocaleString()}. Target requires ${Math.round(targetArv).toLocaleString()}. Worst-case outcome is ${Math.round(worstCaseOutcome).toLocaleString()}.`;
 }
 
 export function underwriteDeal(
@@ -656,7 +711,9 @@ export function underwriteDeal(
   const modeAdjustedDeal = applyUnderwritingMode(deal, mode);
   const compArv = calculateWeightedCompArv(deal, comps);
   const rawArv = compArv.calculatedArv ?? deal.estimatedArv ?? 0;
-  const liquidityAdjustment = calculateLiquidityAdjustedArv(rawArv, market);
+  const arvTrustAdjustment = calculateArvTrustAdjustment(compArv);
+  const trustedArv = rawArv * arvTrustAdjustment.trustedArvMultiplier;
+  const liquidityAdjustment = calculateLiquidityAdjustedArv(trustedArv, market);
   const arv = liquidityAdjustment.liquidityAdjustedArv * modeArvMultiplier(mode);
   const { rehabEstimate: unadjustedRehabEstimate, baseRehabEstimate, regionMultiplier } = calculateRehabEstimate(modeAdjustedDeal, settings);
   const rehabEstimate = unadjustedRehabEstimate * modeRehabMultiplier(mode);
@@ -676,6 +733,7 @@ export function underwriteDeal(
     scenario(modeAdjustedDeal, settings, "Best case", arv * 1.05, rehabEstimate * 0.95),
     scenario(modeAdjustedDeal, settings, "Base case", arv, rehabEstimate),
     scenario(modeAdjustedDeal, settings, "Worst case", arv * 0.9, rehabEstimate * 1.2),
+    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * 0.9, rehabEstimate),
   ];
   const worstCase = sensitivity.find((item) => item.label === "Worst case") ?? sensitivity[sensitivity.length - 1];
   const worstCaseProfit = worstCase?.projectedNetProfit ?? 0;
@@ -692,18 +750,26 @@ export function underwriteDeal(
   const assumptions = extractAssumptions(arv, rehabEstimate, modeAdjustedDeal.holdingPeriodMonths, compArv, market, liquidityAdjustment);
   const assumptionStressTests = stressTestAssumptions(modeAdjustedDeal, settings, baseOfferAnalysis, arv, rehabEstimate);
   const fragilityScore = calculateFragilityScore(baseOfferAnalysis, assumptionStressTests, worstCaseProfit);
+  const fragilityMultiplierValue = fragilityMultiplier(fragilityScore);
+  const finalMaxOffer = applyFinalOfferDiscounts(confidenceAdjustedMaxOffer, fragilityScore, worstCaseProfit);
+  const finalMaxOffers = Object.fromEntries(
+    Object.entries(confidenceAdjustedMaxOffers).map(([rule, offer]) => [rule, applyFinalOfferDiscounts(offer, fragilityScore, worstCaseProfit)]),
+  );
   const fragilityWarningReasons = fragilityScore > 70 ? [`Fragility score above 70 (${fragilityScore})`] : [];
-  const dealExplanation = buildDealExplanation(arv, rehabEstimate, baseOfferAnalysis.breakEvenSalePrice, baseOfferAnalysis.projectedNetProfit);
+  const breakEvenArv = baseOfferAnalysis.breakEvenSalePrice;
+  const targetArv = Math.max(breakEvenArv + settings.minimumProfit, arv);
+  const worstCaseOutcome = worstCaseProfit;
+  const dealExplanation = buildDealExplanation(breakEvenArv, targetArv, worstCaseOutcome);
   const decision = evaluateDealDecision({
     baseRecommendation: scoreRecommendation,
     projectedNetProfit: baseOfferAnalysis.projectedNetProfit,
     worstCaseProfit,
     fragilityScore,
     confidenceScore,
-    hasArv: Boolean(deal.estimatedArv && deal.estimatedArv > 0),
+    hasArv: Boolean(compArv.calculatedArv),
     compCount: compArv.compCount,
     askingPrice: modeAdjustedDeal.askingPrice,
-    maxOffer: baseMaxOffer,
+    maxOffer: finalMaxOffer,
     rehabEstimate,
     arv,
     market,
@@ -713,9 +779,9 @@ export function underwriteDeal(
     warningReasons: fragilityWarningReasons,
   });
   const recommendation = decision.recommendation;
-  const maxOffer65 = confidenceAdjustedMaxOffers[`${settings.arvRuleLowPercent}% ARV`] ?? 0;
-  const maxOffer70 = confidenceAdjustedMaxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
-  const maxOffer75 = confidenceAdjustedMaxOffers[`${settings.arvRuleHighPercent}% ARV`] ?? 0;
+  const maxOffer65 = finalMaxOffers[`${settings.arvRuleLowPercent}% ARV`] ?? 0;
+  const maxOffer70 = finalMaxOffers[`${settings.arvRuleBasePercent}% ARV`] ?? 0;
+  const maxOffer75 = finalMaxOffers[`${settings.arvRuleHighPercent}% ARV`] ?? 0;
   const arvConfidenceLevel = confidenceScore >= 75 ? "High" : confidenceScore >= 50 ? "Medium" : "Low";
   const underwritingSummary = `${recommendation}: projected profit is ${Math.round(baseOfferAnalysis.projectedNetProfit).toLocaleString()} with ${baseOfferAnalysis.roi.toFixed(1)}% ROI (${baseOfferAnalysis.annualizedROI.toFixed(1)}% annualized), ${riskScore}/100 risk, ${confidenceScore}/100 confidence, and ${decision.hardStopReasons.length} hard stop(s).`;
   const rehabOverruns = [
@@ -725,6 +791,7 @@ export function underwriteDeal(
   const arvUncertainty = [
     scenario(modeAdjustedDeal, settings, "-5% ARV", arv * 0.95, rehabEstimate),
     scenario(modeAdjustedDeal, settings, "-10% ARV", arv * 0.9, rehabEstimate),
+    scenario(modeAdjustedDeal, settings, "Liquidity stress", arv * 0.9, rehabEstimate),
   ];
   const underwritingSnapshot: UnderwritingSnapshot = {
     analyzedAt: new Date().toISOString(),
@@ -733,11 +800,13 @@ export function underwriteDeal(
     adjustedInputs: modeAdjustedDeal,
     settingsUsed: settings,
     rawArv,
+    trustedArv,
     liquidityAdjustedArv: arv,
     rehabEstimate,
     baseOfferAnalysis,
     maxOffers,
     confidenceAdjustedMaxOffers,
+    finalMaxOffer,
     sensitivity,
     riskFlags,
     confidenceScore,
@@ -750,6 +819,9 @@ export function underwriteDeal(
     assumptionStressTests,
     fragilityScore,
     dealExplanation,
+    breakEvenArv,
+    targetArv,
+    worstCaseOutcome,
   };
 
   return {
@@ -759,6 +831,9 @@ export function underwriteDeal(
     regionMultiplier,
     arv,
     rawArv,
+    trustedArv,
+    arvTrustAdjustmentPercent: arvTrustAdjustment.arvTrustAdjustmentPercent,
+    arvTrustAdjustmentReasons: arvTrustAdjustment.arvTrustAdjustmentReasons,
     liquidityAdjustedArv: arv,
     liquidityAdjustmentPercent: liquidityAdjustment.liquidityAdjustmentPercent,
     liquidityAdjustmentReasons: liquidityAdjustment.adjustmentReasons,
@@ -768,6 +843,8 @@ export function underwriteDeal(
     confidenceAdjustedMaxOffers,
     baseMaxOffer,
     confidenceAdjustedMaxOffer,
+    fragilityMultiplier: fragilityMultiplierValue,
+    finalMaxOffer,
     sensitivity,
     rehabOverruns,
     arvUncertainty,
@@ -784,6 +861,9 @@ export function underwriteDeal(
     assumptionStressTests,
     fragilityScore,
     dealExplanation,
+    breakEvenArv,
+    targetArv,
+    worstCaseOutcome,
     riskFlags,
     underwritingSnapshot,
     summary: {
@@ -792,8 +872,9 @@ export function underwriteDeal(
       roi: baseOfferAnalysis.roi,
       annualizedROI: baseOfferAnalysis.annualizedROI,
       monthlyProfitVelocity: baseOfferAnalysis.monthlyProfitVelocity,
-      maxOffer: confidenceAdjustedMaxOffer,
+      maxOffer: finalMaxOffer,
       baseMaxOffer,
+      finalMaxOffer,
       confidence: confidenceScore,
       confidenceFactor,
     },
@@ -878,9 +959,8 @@ function calculateDealScore(
   // Acquisition score: rewards asking price below the confidence-adjusted max offer without a baseline cushion.
   const acquisitionScore = maxOffer > 0 ? clamp((maxOffer - deal.askingPrice) / maxOffer * 20, 0, 15) : 0;
   const marketScore = market ? clamp(15 - Math.max(market.averageDaysOnMarket - 45, 0) / 4 + market.priceTrendPercent, 0, 15) : 8;
-  const confidenceScorePart = confidenceScore * 0.1;
   const riskPenalty = riskScore * 0.3;
-  return Math.round(clamp(profitScore + roiScore + acquisitionScore + marketScore + confidenceScorePart - riskPenalty));
+  return Math.round(clamp(profitScore + roiScore + acquisitionScore + marketScore - riskPenalty));
 }
 
 export type LeadInput = {
