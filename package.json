@@ -10,6 +10,8 @@
     "lint": "eslint .",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate deploy",
+    "setup:local": "prisma migrate deploy && prisma generate && npm run prisma:seed",
     "prisma:seed": "tsx prisma/seed.ts"
   },
   "repository": {
