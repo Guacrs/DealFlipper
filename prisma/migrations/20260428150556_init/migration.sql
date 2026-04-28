@@ -1,0 +1,27 @@
+-- CreateTable
+CREATE TABLE "Deal" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "propertyAddress" TEXT NOT NULL,
+    "city" TEXT NOT NULL,
+    "stateProvince" TEXT NOT NULL,
+    "country" TEXT NOT NULL,
+    "askingPrice" REAL NOT NULL,
+    "squareFootage" INTEGER,
+    "beds" INTEGER,
+    "baths" REAL,
+    "yearBuilt" INTEGER,
+    "estimatedArv" REAL,
+    "rehabLevel" TEXT NOT NULL,
+    "manualRehabEstimate" REAL,
+    "expectedHoldingPeriodMonths" INTEGER NOT NULL DEFAULT 6,
+    "financingType" TEXT NOT NULL,
+    "interestRate" REAL NOT NULL,
+    "loanPoints" REAL NOT NULL,
+    "downPaymentPercentage" REAL NOT NULL,
+    "closingCostPercentage" REAL NOT NULL DEFAULT 2,
+    "sellingCostPercentage" REAL NOT NULL DEFAULT 6,
+    "contingencyPercentage" REAL NOT NULL DEFAULT 10,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
