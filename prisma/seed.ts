@@ -251,7 +251,7 @@ async function main() {
     interestRate: 0,
     loanPoints: 0,
     downPaymentPercentage: 100,
-    pipelineStage: "New",
+    pipelineStage: "Lead",
     notes: "Older home with structural unknowns and longer permit risk. Review contractor bids before offering.",
     comps: [
       { address: "489 King Street West", soldPrice: 812000, soldDate: new Date("2025-10-11"), squareFootage: 1420, beds: 3, baths: 2, distanceMiles: 0.4, adjustments: 18000 },

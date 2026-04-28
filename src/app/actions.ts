@@ -55,7 +55,7 @@ async function dealPayload(formData: FormData, propertyId: string) {
   return {
     propertyId,
     title: stringValue(formData, "title", stringValue(formData, "address")),
-    pipelineStage: stringValue(formData, "pipelineStage", "New"),
+    pipelineStage: stringValue(formData, "pipelineStage", stringValue(formData, "status", "Lead")),
     askingPrice: numberValue(formData, "askingPrice"),
     estimatedArv: optionalNumberValue(formData, "estimatedArv"),
     rehabLevel: stringValue(formData, "rehabLevel", "medium") as RehabLevel,
