@@ -4,6 +4,7 @@
   "description": "Local-first house flip deal analyzer",
   "private": true,
   "scripts": {
+    "postinstall": "prisma generate",
     "dev": "next dev",
     "build": "prisma generate && next build",
     "start": "next start",
