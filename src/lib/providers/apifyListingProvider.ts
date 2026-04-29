@@ -46,6 +46,59 @@ function pickPhotos(record: ApifyRecord): string[] {
   return [];
 }
 
+function firstProvider(record: ApifyRecord): string | null {
+  const providers = record.providers;
+  if (Array.isArray(providers)) {
+    const first = providers.find((value) => typeof value === "string" && value.trim().length > 0);
+    if (typeof first === "string") return first;
+  }
+  return null;
+}
+
+function pickProviderObjectString(value: unknown, provider: string | null): string | null {
+  if (!value || typeof value !== "object") return null;
+  const map = value as ApifyRecord;
+
+  if (provider) {
+    const direct = asString(map[provider]);
+    if (direct) return direct;
+  }
+
+  const firstValue = Object.values(map).find((item) => typeof item === "string" && item.trim().length > 0);
+  return typeof firstValue === "string" ? firstValue : null;
+}
+
+function pickProviderObjectPhotos(value: unknown, provider: string | null): string[] {
+  if (!value || typeof value !== "object") return [];
+  const map = value as ApifyRecord;
+
+  const tryArray = (candidate: unknown): string[] => {
+    if (!Array.isArray(candidate)) return [];
+    return candidate
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const objectValue = item as ApifyRecord;
+          return asString(objectValue.url) ?? asString(objectValue.href) ?? null;
+        }
+        return null;
+      })
+      .filter((item): item is string => Boolean(item));
+  };
+
+  if (provider) {
+    const preferred = tryArray(map[provider]);
+    if (preferred.length > 0) return preferred;
+  }
+
+  for (const candidate of Object.values(map)) {
+    const parsed = tryArray(candidate);
+    if (parsed.length > 0) return parsed;
+  }
+
+  return [];
+}
+
 function mapPropertyType(raw: string | undefined): string | null {
   if (!raw || raw === "all") return null;
   const lower = raw.toLowerCase();
@@ -61,8 +114,8 @@ function mapPropertyType(raw: string | undefined): string | null {
 function toRawListing(record: ApifyRecord, fallbackCountry: "US" | "CA"): RawListing | null {
   const localId = record.localId;
   const urls = record.urls;
-  const providers = record.providers;
   const gps = record.gps;
+  const providerName = firstProvider(record);
 
   const sourceId =
     pickString(record, ["id", "listingId", "mlsNumber", "uid"]) ??
@@ -84,23 +137,20 @@ function toRawListing(record: ApifyRecord, fallbackCountry: "US" | "CA"): RawLis
 
   const listingUrl =
     pickString(record, ["listingUrl", "url", "sourceUrl", "detailUrl"]) ??
+    pickProviderObjectString(urls, providerName) ??
     (urls && typeof urls === "object"
       ? pickString(urls as ApifyRecord, ["realtor", "zillow", "rightmove", "apartments", "zumper"])
       : null);
-  const description = pickString(record, ["description", "publicRemarks", "remarks"]);
+  const description =
+    pickString(record, ["description", "publicRemarks", "remarks"]) ??
+    pickProviderObjectString(record.description, providerName);
   const propertyType = pickString(record, ["propertyType", "type"]) ?? "single_family";
-  const country = (pickString(record, ["country"])?.toUpperCase() as "US" | "CA" | null) ?? fallbackCountry;
-  const providerName =
-    Array.isArray(providers) && providers.length > 0 && typeof providers[0] === "string"
-      ? providers[0]
-      : "apify";
-  const photos =
-    urls && typeof urls === "object" && "pictures" in record && typeof record.pictures === "object"
-      ? pickPhotos(record)
-      : pickPhotos(record);
+  const countryRaw = pickString(record, ["country"])?.toUpperCase() ?? null;
+  const country = countryRaw === "USA" ? "US" : (countryRaw as "US" | "CA" | null);
+  const photos = pickProviderObjectPhotos(record.pictures, providerName) ?? pickPhotos(record);
 
   return {
-    source: `apify_${providerName}`,
+    source: providerName ? `apify_${providerName}` : "apify",
     sourceId,
     listingUrl,
     address,
@@ -123,6 +173,10 @@ function toRawListing(record: ApifyRecord, fallbackCountry: "US" | "CA"): RawLis
 
 function createApifyListingProvider(token: string, actorId: string): ListingProvider {
   const baseUrl = (process.env.APIFY_BASE_URL ?? APIFY_BASE_URL).replace(/\/$/, "");
+  const configuredProviders = (process.env.APIFY_AGGREGATOR_PROVIDERS ?? "realtor,zillow,rightmove,apartments,zumper")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
   return {
     name: "apify",
     async searchListings(input: ListingSearchInput): Promise<RawListing[]> {
@@ -136,7 +190,7 @@ function createApifyListingProvider(token: string, actorId: string): ListingProv
       const payload = {
         location,
         offerTypes: ["sale"],
-        providers: ["realtor"],
+        providers: configuredProviders,
         units: "metric",
         maxResultsPerProvider: Math.min(Math.max(input.limit ?? 25, 1), 100),
         deduplicateResults: false,
