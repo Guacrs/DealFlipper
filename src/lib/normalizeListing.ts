@@ -81,7 +81,11 @@ export function normalizeListingToLead(listing: RawListing, arvEstimate?: ArvEst
   const heuristic = heuristicArv(listing);
   const providerArv =
     arvEstimate?.estimatedArv && arvEstimate.estimatedArv > 0 ? Math.round(arvEstimate.estimatedArv) : null;
-  const estimatedArv = providerArv ?? heuristic;
+  // Use the higher of provider AVM and listing heuristic so mock regional medians do not erase distress-driven upside.
+  const estimatedArv =
+    heuristic != null && providerArv != null
+      ? Math.max(heuristic, providerArv)
+      : (providerArv ?? heuristic);
   const price = listing.price ?? null;
   const estimatedEquity = estimatedArv && price ? Math.max(estimatedArv - price, 0) : null;
   const riskFlags = estimatedArv ? null : "Missing ARV — no AVM/heuristic available";

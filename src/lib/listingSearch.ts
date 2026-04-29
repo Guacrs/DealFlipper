@@ -2,13 +2,21 @@ import { underwriteDeal, type UnderwritingSettings } from "@/lib/analysis";
 import { getArvProvider } from "@/lib/arvProviders/registry";
 import type { ArvEstimate } from "@/lib/arvProviders/types";
 import { isActionableDeal } from "@/lib/actionLayer";
-import { leadToDealInput, rankOpportunityScore, scoreLead, type RankedLeadOpportunity } from "@/lib/leadScoring";
+import {
+  applyFinderListingScoreAdjustments,
+  leadArvGapRatio,
+  leadToDealInput,
+  rankOpportunityScore,
+  scoreLead,
+  type RankedLeadOpportunity,
+} from "@/lib/leadScoring";
 import { normalizeListingToLead } from "@/lib/normalizeListing";
 import { getListingProvider } from "@/lib/providers/registry";
 import type { ListingCountry, ListingSearchInput } from "@/lib/providers/types";
 
 const FINDER_MIN_OPPORTUNITY_SCORE = 60;
 const FINDER_MIN_PROJECTED_PROFIT = 20_000;
+const FINDER_MIN_ARV_GAP_RATIO = 0.15;
 const FINDER_MAX_RESULTS = 10;
 
 export type RankedListingOpportunity = {
@@ -44,7 +52,9 @@ export async function searchAndRankListings(
 
       const lead = normalizeListingToLead(listing, arvEstimate);
       const underwriting = underwriteDeal(leadToDealInput(lead, settings), settings, [], null, "conservative");
-      const score = scoreLead(lead);
+      const baseScore = scoreLead(lead);
+      const adjustedOpportunity = applyFinderListingScoreAdjustments(baseScore.opportunityScore, arvEstimate);
+      const score = { ...baseScore, opportunityScore: adjustedOpportunity };
       const rankingScore = rankOpportunityScore(score, underwriting);
 
       const opportunity: RankedLeadOpportunity = {
@@ -61,13 +71,15 @@ export async function searchAndRankListings(
     }),
   );
 
-  const filtered = rows
-    .filter(
-      ({ opportunity }) =>
-        opportunity.score.opportunityScore > FINDER_MIN_OPPORTUNITY_SCORE &&
-        opportunity.underwriting.projectedNetProfit > FINDER_MIN_PROJECTED_PROFIT,
-    )
-    .sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+  const filtered = rows.filter(({ opportunity }) => {
+    const gap = leadArvGapRatio(opportunity.lead);
+    if (gap <= FINDER_MIN_ARV_GAP_RATIO) return false;
+    if (opportunity.score.opportunityScore <= FINDER_MIN_OPPORTUNITY_SCORE) return false;
+    if (opportunity.underwriting.projectedNetProfit <= FINDER_MIN_PROJECTED_PROFIT) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
 
   return filtered.slice(0, FINDER_MAX_RESULTS);
 }

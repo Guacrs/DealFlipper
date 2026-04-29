@@ -7,6 +7,7 @@ import {
   type UnderwritingSettings,
   type UnderwritingSummary,
 } from "@/lib/analysis";
+import type { ArvEstimate } from "@/lib/arvProviders/types";
 
 export type LeadSource = "MLS" | "foreclosure" | "off-market" | "auction" | "tax_lien" | string;
 
@@ -125,7 +126,11 @@ export function scoreLead(lead: LeadInput): LeadScore {
 
   // DOM score rewards enough market exposure to create seller motivation, but penalizes stale inventory.
   const dom = lead.daysOnMarket ?? 0;
-  const domScore = dom <= 0 ? 4 : dom <= 30 ? 8 : dom <= 90 ? 12 : dom <= 150 ? 6 : 2;
+  let domScore = dom <= 0 ? 4 : dom <= 30 ? 8 : dom <= 90 ? 12 : dom <= 150 ? 6 : 2;
+  // Long DOM often indicates seller fatigue and negotiation room (finder signal).
+  if (dom > 120) domScore += 15;
+  else if (dom > 60) domScore += 10;
+  domScore = Math.round(clamp(domScore, 0, 30));
 
   // Price-drop score captures motivated-seller repricing momentum.
   const dropPercent = priceDropPercent(lead);
@@ -147,9 +152,14 @@ export function scoreLead(lead: LeadInput): LeadScore {
   const trend = lead.market?.priceTrendPercent ?? 0;
   const liquidityRiskPenalty = clamp(Math.max(marketDom - 75, 0) / 5 + Math.max(-trend, 0) * 2 + riskCount * 3, 0, 20);
 
-  const opportunityScore = Math.round(
+  let opportunityScore = Math.round(
     clamp(arvGapScore + domScore + priceDropScore + distressScore + liquidityScore + killerDistressBoost - liquidityRiskPenalty, 0, 100),
   );
+
+  // “Too clean” listings: no distress language usually means retail-quality ask, not a misprice.
+  if (signals.length === 0) {
+    opportunityScore = Math.round(clamp(opportunityScore - 10, 0, 100));
+  }
 
   return {
     opportunityScore,
@@ -162,6 +172,40 @@ export function scoreLead(lead: LeadInput): LeadScore {
     liquidityScore: Math.round(liquidityScore),
     liquidityRiskPenalty: Math.round(liquidityRiskPenalty),
   };
+}
+
+/** (estimatedArv - listPrice) / estimatedArv when both are valid; else 0. */
+export function leadArvGapRatio(lead: LeadInput): number {
+  const arv = lead.estimatedArv ?? 0;
+  const price = lead.askingPrice ?? 0;
+  if (arv <= 0 || price < 0) return 0;
+  return (arv - price) / arv;
+}
+
+/**
+ * Deal-finder only: weight opportunity score by ARV provider confidence, source trust, and missing AVM.
+ */
+export function applyFinderListingScoreAdjustments(
+  baseOpportunityScore: number,
+  arvEstimate: ArvEstimate | null | undefined,
+): number {
+  let score = baseOpportunityScore;
+
+  if (!arvEstimate?.estimatedArv || arvEstimate.estimatedArv <= 0) {
+    score *= 0.6;
+  }
+
+  const src = (arvEstimate?.source ?? "").toLowerCase();
+  const isTrustedArvSource = src === "rentcast" || src === "attom";
+  // Low confidence only downgrades when we claim an external AVM; mock heuristics already encode uncertainty.
+  if (isTrustedArvSource && arvEstimate && arvEstimate.confidence < 50) {
+    score *= 0.8;
+  }
+
+  const arvSourceWeight = isTrustedArvSource ? 1 : 0.8;
+  score *= arvSourceWeight;
+
+  return Math.round(clamp(score, 0, 100));
 }
 
 export function leadToDealInput(lead: LeadInput, settings: UnderwritingSettings = fallbackSettings): DealInput {
