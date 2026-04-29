@@ -64,7 +64,10 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
             opportunities as full deals for comps and underwriting.
           </p>
         </div>
-        <Badge tone="slate">Provider: {process.env.LISTING_PROVIDER ?? "mock"}</Badge>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone="slate">Listings: {process.env.LISTING_PROVIDER ?? "mock"}</Badge>
+          <Badge tone="slate">ARV: {process.env.ARV_PROVIDER ?? "mock"}</Badge>
+        </div>
       </div>
 
       <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -94,8 +97,13 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
           </h2>
           {rankedListings.length ? (
             <div className="mt-4 grid gap-4">
-              {rankedListings.map(({ listing, opportunity }) => (
-                <ListingResultCard key={listingCardKey(listing)} listing={listing} opportunity={opportunity} />
+              {rankedListings.map(({ listing, opportunity, arvEstimate }) => (
+                <ListingResultCard
+                  key={listingCardKey(listing)}
+                  listing={listing}
+                  opportunity={opportunity}
+                  arvEstimate={arvEstimate}
+                />
               ))}
             </div>
           ) : (

@@ -1,5 +1,6 @@
 import { createDealFromLead } from "@/app/actions";
 import { Badge, scoreTone } from "@/components/Badge";
+import type { ArvEstimate } from "@/lib/arvProviders/types";
 import { deriveActionLabel, isActionableDeal } from "@/lib/actionLayer";
 import type { RankedLeadOpportunity } from "@/lib/leadScoring";
 import { formatCurrency } from "@/lib/format";
@@ -9,13 +10,19 @@ import type { RawListing } from "@/lib/providers/types";
 type Props = {
   listing: RawListing;
   opportunity: RankedLeadOpportunity;
+  arvEstimate: ArvEstimate;
 };
 
-export function ListingResultCard({ listing, opportunity }: Props) {
+export function ListingResultCard({ listing, opportunity, arvEstimate }: Props) {
   const { score, underwriting } = opportunity;
   const actionLabel = deriveActionLabel(underwriting);
   const actionable = opportunity.isActionable ?? isActionableDeal(underwriting);
-  const arvDisplay = listing.price && underwriting.arv ? formatCurrency(underwriting.arv) : "—";
+  const leadArv = opportunity.lead.estimatedArv;
+  const arvDisplay = leadArv ? formatCurrency(leadArv) : "—";
+  const rangeDisplay =
+    arvEstimate.lowArv && arvEstimate.highArv
+      ? `${formatCurrency(arvEstimate.lowArv)} – ${formatCurrency(arvEstimate.highArv)}`
+      : "—";
 
   return (
     <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -46,8 +53,12 @@ export function ListingResultCard({ listing, opportunity }: Props) {
         <div className="grid grid-cols-2 gap-3 text-sm md:min-w-80">
           <Metric label="List price" value={formatCurrency(listing.price ?? 0)} />
           <Metric label="Sqft" value={listing.squareFootage ? `${listing.squareFootage}` : "—"} />
-          <Metric label="ARV (engine)" value={arvDisplay} />
+          <Metric label="Est. ARV (lead)" value={arvDisplay} />
           <Metric label="ARV gap" value={`${score.arvGapPercent.toFixed(1)}%`} />
+          <Metric label="ARV source" value={arvEstimate.source.replace(/_/g, " ")} />
+          <Metric label="ARV confidence" value={`${arvEstimate.confidence}/100`} />
+          <Metric label="ARV range" value={rangeDisplay} />
+          <Metric label="ARV (underwriting)" value={underwriting.arv ? formatCurrency(underwriting.arv) : "—"} />
         </div>
       </div>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -67,8 +78,12 @@ export function ListingResultCard({ listing, opportunity }: Props) {
           <p className="mt-1 text-xs text-slate-500">Conservative underwriting preview (no comps until you save the deal).</p>
         </div>
       </div>
+      {arvEstimate.notes?.length ? (
+        <p className="mt-3 text-xs text-slate-500">{arvEstimate.notes.join(" ")}</p>
+      ) : null}
       <form action={createDealFromLead} className="mt-4 flex flex-wrap gap-2">
         <input type="hidden" name="rawListingJson" value={JSON.stringify(listing)} />
+        <input type="hidden" name="arvEstimateJson" value={JSON.stringify(arvEstimate)} />
         <input type="hidden" name="postalCode" value={listing.postalCode ?? ""} />
         <button
           type="submit"

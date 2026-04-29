@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { getDefaultUserId, getSettings } from "@/lib/deals";
 import { fallbackSettings, type FinancingType, type RehabLevel } from "@/lib/analysis";
 import { leadToDealInput } from "@/lib/leadScoring";
-import { buildLeadNotesFromListing, normalizeListingToLead } from "@/lib/normalizeListing";
+import type { ArvEstimate } from "@/lib/arvProviders/types";
+import { buildLeadNotesFromListing, formatArvEstimateNotes, normalizeListingToLead } from "@/lib/normalizeListing";
 import type { RawListing } from "@/lib/providers/types";
 import { prisma } from "@/lib/prisma";
 
@@ -130,6 +131,19 @@ function parseRawListingFromForm(formData: FormData): RawListing | null {
   }
 }
 
+function parseArvEstimateFromForm(formData: FormData): ArvEstimate | null {
+  const raw = formData.get("arvEstimateJson");
+  if (typeof raw !== "string" || !raw.trim()) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(raw) as ArvEstimate;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Creates a saved deal from a normalized lead / listing (used by Deal Finder "Analyze as Deal").
  */
@@ -137,8 +151,9 @@ export async function createDealFromLead(formData: FormData) {
   const userId = await getDefaultUserId();
   const settings = await getSettings();
   const rawListing = parseRawListingFromForm(formData);
+  const arvEstimate = parseArvEstimateFromForm(formData);
 
-  const lead = rawListing ? normalizeListingToLead(rawListing) : null;
+  const lead = rawListing ? normalizeListingToLead(rawListing, arvEstimate) : null;
   const dealInput = lead ? leadToDealInput(lead, {
     rehabLightPerSqft: settings.rehabLightPerSqft,
     rehabMediumPerSqft: settings.rehabMediumPerSqft,
@@ -167,7 +182,8 @@ export async function createDealFromLead(formData: FormData) {
 
   const notesFromForm = stringValue(formData, "notes") || null;
   const listingNotes = rawListing ? buildLeadNotesFromListing(rawListing) : "";
-  const combinedNotes = [notesFromForm, listingNotes].filter(Boolean).join("\n\n---\n\n");
+  const arvNotes = arvEstimate ? formatArvEstimateNotes(arvEstimate) : "";
+  const combinedNotes = [notesFromForm, listingNotes, arvNotes].filter(Boolean).join("\n\n---\n\n");
 
   const property = await prisma.property.create({
     data: {

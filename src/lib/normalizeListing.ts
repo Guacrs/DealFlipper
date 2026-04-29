@@ -1,3 +1,4 @@
+import type { ArvEstimate } from "@/lib/arvProviders/types";
 import type { LeadInput } from "@/lib/leadScoring";
 import type { RawListing } from "@/lib/providers/types";
 
@@ -73,13 +74,17 @@ function heuristicArv(listing: RawListing) {
 
 /**
  * Map a provider-agnostic raw listing into the lead shape consumed by `scoreLead` / `rankLeads`.
+ * When `arvEstimate` returns a positive `estimatedArv`, it overrides the description-only heuristic.
  */
-export function normalizeListingToLead(listing: RawListing): LeadInput {
+export function normalizeListingToLead(listing: RawListing, arvEstimate?: ArvEstimate | null): LeadInput {
   const distressSignals = extractDistressSignals(listing.description);
-  const estimatedArv = heuristicArv(listing);
+  const heuristic = heuristicArv(listing);
+  const providerArv =
+    arvEstimate?.estimatedArv && arvEstimate.estimatedArv > 0 ? Math.round(arvEstimate.estimatedArv) : null;
+  const estimatedArv = providerArv ?? heuristic;
   const price = listing.price ?? null;
   const estimatedEquity = estimatedArv && price ? Math.max(estimatedArv - price, 0) : null;
-  const riskFlags = estimatedArv ? null : "Missing ARV from provider — heuristic unavailable";
+  const riskFlags = estimatedArv ? null : "Missing ARV — no AVM/heuristic available";
 
   return {
     source: listing.source,
@@ -117,4 +122,22 @@ export function buildLeadNotesFromListing(listing: RawListing) {
   ].filter(Boolean);
 
   return parts.join("\n\n");
+}
+
+export function formatArvEstimateNotes(estimate: ArvEstimate) {
+  const lines = [
+    `ARV provider: ${estimate.source}`,
+    estimate.estimatedArv ? `Estimated ARV: ${Math.round(estimate.estimatedArv).toLocaleString()}` : "Estimated ARV: unavailable",
+    `ARV confidence (provider): ${estimate.confidence}/100`,
+  ];
+
+  if (estimate.lowArv && estimate.highArv) {
+    lines.push(`ARV range: ${Math.round(estimate.lowArv).toLocaleString()} – ${Math.round(estimate.highArv).toLocaleString()}`);
+  }
+
+  if (estimate.notes?.length) {
+    lines.push(`Notes: ${estimate.notes.join(" ")}`);
+  }
+
+  return lines.join("\n");
 }
