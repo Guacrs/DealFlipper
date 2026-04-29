@@ -5,6 +5,9 @@ import { redirect } from "next/navigation";
 
 import { getDefaultUserId, getSettings } from "@/lib/deals";
 import { fallbackSettings, type FinancingType, type RehabLevel } from "@/lib/analysis";
+import { leadToDealInput } from "@/lib/leadScoring";
+import { buildLeadNotesFromListing, normalizeListingToLead } from "@/lib/normalizeListing";
+import type { RawListing } from "@/lib/providers/types";
 import { prisma } from "@/lib/prisma";
 
 function numberValue(formData: FormData, key: string, fallback = 0) {
@@ -112,6 +115,104 @@ export async function updateDeal(id: string, formData: FormData) {
 export async function deleteDeal(id: string) {
   await prisma.deal.delete({ where: { id } });
   revalidatePath("/");
+}
+
+function parseRawListingFromForm(formData: FormData): RawListing | null {
+  const raw = formData.get("rawListingJson");
+  if (typeof raw !== "string" || !raw.trim()) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(raw) as RawListing;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Creates a saved deal from a normalized lead / listing (used by Deal Finder "Analyze as Deal").
+ */
+export async function createDealFromLead(formData: FormData) {
+  const userId = await getDefaultUserId();
+  const settings = await getSettings();
+  const rawListing = parseRawListingFromForm(formData);
+
+  const lead = rawListing ? normalizeListingToLead(rawListing) : null;
+  const dealInput = lead ? leadToDealInput(lead, {
+    rehabLightPerSqft: settings.rehabLightPerSqft,
+    rehabMediumPerSqft: settings.rehabMediumPerSqft,
+    rehabHeavyPerSqft: settings.rehabHeavyPerSqft,
+    rehabGutPerSqft: settings.rehabGutPerSqft,
+    targetRoiPercent: settings.targetRoiPercent,
+    minimumProfit: settings.minimumProfit,
+    arvRuleLowPercent: Number(settings.arvRulePercentages.split(",")[0] ?? 65),
+    arvRuleBasePercent: Number(settings.arvRulePercentages.split(",")[1] ?? 70),
+    arvRuleHighPercent: Number(settings.arvRulePercentages.split(",")[2] ?? 75),
+    defaultHoldingMonths: settings.defaultHoldingMonths,
+    monthlyHoldingCost: settings.monthlyHoldingCost,
+    defaultClosingCostPercent: settings.defaultClosingCostPercent,
+    defaultSellingCostPercent: settings.defaultSellingCostPercent,
+    defaultContingencyPercent: settings.defaultContingencyPercent,
+    hardMoneyInterestRate: settings.hardMoneyInterestRate,
+    hardMoneyPoints: settings.hardMoneyPoints,
+    privateLoanInterestRate: settings.privateLoanInterestRate,
+    privateLoanPoints: settings.privateLoanPoints,
+    defaultDownPaymentPercent: settings.defaultDownPaymentPercent,
+  }) : null;
+
+  if (!dealInput) {
+    redirect("/deal-finder");
+  }
+
+  const notesFromForm = stringValue(formData, "notes") || null;
+  const listingNotes = rawListing ? buildLeadNotesFromListing(rawListing) : "";
+  const combinedNotes = [notesFromForm, listingNotes].filter(Boolean).join("\n\n---\n\n");
+
+  const property = await prisma.property.create({
+    data: {
+      userId,
+      address: dealInput.propertyAddress,
+      city: dealInput.city,
+      stateProvince: dealInput.region,
+      postalCode: stringValue(formData, "postalCode", dealInput.postalCode ?? "00000"),
+      country: dealInput.country,
+      squareFootage: dealInput.squareFootage ?? undefined,
+      beds: dealInput.beds ?? undefined,
+      baths: dealInput.baths ?? undefined,
+      yearBuilt: dealInput.yearBuilt ?? undefined,
+      propertyType: rawListing?.propertyType ?? "single_family",
+      latitude: rawListing?.latitude ?? undefined,
+      longitude: rawListing?.longitude ?? undefined,
+    },
+  });
+
+  const deal = await prisma.deal.create({
+    data: {
+      userId,
+      propertyId: property.id,
+      title: stringValue(formData, "title", dealInput.propertyAddress),
+      pipelineStage: "Analyzing",
+      askingPrice: dealInput.askingPrice,
+      estimatedArv: dealInput.estimatedArv,
+      rehabLevel: stringValue(formData, "rehabLevel", dealInput.rehabLevel) as RehabLevel,
+      manualRehabEstimate: optionalNumberValue(formData, "manualRehabEstimate"),
+      expectedHoldingPeriodMonths: numberValue(formData, "expectedHoldingPeriodMonths", dealInput.holdingPeriodMonths),
+      financingType: stringValue(formData, "financingType", dealInput.financingType) as FinancingType,
+      interestRate: numberValue(formData, "interestRate", dealInput.interestRate),
+      loanPoints: numberValue(formData, "loanPoints", dealInput.loanPoints),
+      downPaymentPercentage: numberValue(formData, "downPaymentPercentage", dealInput.downPaymentPercent),
+      closingCostPercentage: numberValue(formData, "closingCostPercentage", dealInput.closingCostPercent),
+      sellingCostPercentage: numberValue(formData, "sellingCostPercentage", dealInput.sellingCostPercent),
+      contingencyPercentage: numberValue(formData, "contingencyPercentage", dealInput.contingencyPercent),
+      notes: combinedNotes || null,
+    },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/dashboard");
+  revalidatePath("/deal-finder");
+  redirect(`/deals/${deal.id}`);
 }
 
 export async function addComparableSale(dealId: string, formData: FormData) {

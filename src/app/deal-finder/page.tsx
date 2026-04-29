@@ -1,14 +1,55 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { Badge, scoreTone } from "@/components/Badge";
+import { DealFinderSearchForm } from "@/components/DealFinderSearchForm";
 import { deriveActionLabel } from "@/lib/actionLayer";
+import { listingCardKey, ListingResultCard } from "@/components/ListingResultCard";
 import { rankLeadOpportunities } from "@/lib/leadScoring";
-import { formatCurrency } from "@/lib/format";
+import { searchAndRankListings } from "@/lib/listingSearch";
 import { getLeads, getSettings } from "@/lib/deals";
+import { formatCurrency } from "@/lib/format";
 import { settingsToUnderwritingSettings } from "@/lib/mappers";
+import type { ListingCountry } from "@/lib/providers/types";
 
-export default async function DealFinderPage() {
-  const [leads, settings] = await Promise.all([getLeads(), getSettings()]);
-  const rankedLeads = rankLeadOpportunities(leads, settingsToUnderwritingSettings(settings));
+type PageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function param(searchParams: Record<string, string | string[] | undefined>, key: string) {
+  const value = searchParams[key];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function DealFinderPage({ searchParams }: PageProps) {
+  const resolved = (await searchParams) ?? {};
+  const city = param(resolved, "city")?.trim() ?? "";
+  const region = param(resolved, "region")?.trim() ?? "";
+  const countryRaw = param(resolved, "country")?.trim().toUpperCase() ?? "US";
+  const country: ListingCountry = countryRaw === "CA" ? "CA" : "US";
+  const maxPriceRaw = param(resolved, "maxPrice");
+  const maxPrice = maxPriceRaw ? Number(maxPriceRaw) : undefined;
+  const propertyType = param(resolved, "propertyType")?.trim() ?? "all";
+  const limitRaw = param(resolved, "limit");
+  const limit = limitRaw ? Math.min(Math.max(Number(limitRaw), 1), 50) : 25;
+
+  const [settingsRecord, dbLeads] = await Promise.all([getSettings(), getLeads()]);
+  const settings = settingsToUnderwritingSettings(settingsRecord);
+  const rankedDbLeads = rankLeadOpportunities(dbLeads, settings);
+
+  const hasOnlineSearch = Boolean(city && region);
+  const rankedListings = hasOnlineSearch
+    ? await searchAndRankListings(
+        {
+          city,
+          region,
+          country,
+          maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
+          limit,
+          propertyType: propertyType === "all" ? undefined : propertyType,
+        },
+        settings,
+      )
+    : [];
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -19,40 +60,64 @@ export default async function DealFinderPage() {
           </Link>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-950">Deal Finder</h1>
           <p className="mt-2 max-w-2xl text-slate-600">
-            Mocked distressed and off-market leads ranked by margin potential, liquidity, and risk. The module is structured to swap in foreclosure,
-            auction, MLS, tax lien, or enrichment APIs later.
+            Search by city and region, pull listings from the active provider (mock for now), normalize into leads, score and rank them, then open the best
+            opportunities as full deals for comps and underwriting.
           </p>
         </div>
-        <Badge tone="slate">Placeholder auth: local investor workspace</Badge>
+        <Badge tone="slate">Provider: {process.env.LISTING_PROVIDER ?? "mock"}</Badge>
       </div>
 
       <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-950">Filters</h2>
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
-          <div className="rounded-2xl bg-slate-50 p-4">
-            <p className="text-sm font-semibold text-slate-500">Price vs ARV gap</p>
-            <p className="mt-1 text-xl font-bold text-slate-950">30%+ preferred</p>
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-4">
-            <p className="text-sm font-semibold text-slate-500">Days on market</p>
-            <p className="mt-1 text-xl font-bold text-slate-950">45+ flagged</p>
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-4">
-            <p className="text-sm font-semibold text-slate-500">Distress indicators</p>
-            <p className="mt-1 text-xl font-bold text-slate-950">Foreclosure, tax lien, auction</p>
-          </div>
-        </div>
+        <h2 className="text-lg font-bold text-slate-950">Search listings</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Mock data includes sample rows for Cleveland OH, Flint MI, Milwaukee WI, Toronto ON, and Hamilton ON. Try{" "}
+          <strong>Cleveland</strong> + <strong>OH</strong> (US) or <strong>Hamilton</strong> + <strong>ON</strong> (CA).
+        </p>
+        <Suspense fallback={<p className="mt-4 text-sm text-slate-500">Loading search…</p>}>
+          <DealFinderSearchForm
+            defaults={{
+              city: city || "Cleveland",
+              region: region || "OH",
+              country,
+              maxPrice: maxPrice !== undefined && Number.isFinite(maxPrice) ? String(maxPrice) : "",
+              propertyType: propertyType || "all",
+              limit: String(limit),
+            }}
+          />
+        </Suspense>
+      </section>
+
+      {hasOnlineSearch ? (
+        <section className="mt-6">
+          <h2 className="text-lg font-bold text-slate-950">
+            Results for {city}, {region} ({rankedListings.length} listing{rankedListings.length === 1 ? "" : "s"})
+          </h2>
+          {rankedListings.length ? (
+            <div className="mt-4 grid gap-4">
+              {rankedListings.map(({ listing, opportunity }) => (
+                <ListingResultCard key={listingCardKey(listing)} listing={listing} opportunity={opportunity} />
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-sm text-slate-600">
+              No mock listings matched this search. Adjust city, region, country, max price, or property type.
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      <section className="mt-10 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 className="text-lg font-bold text-slate-950">Saved leads (database)</h2>
+        <p className="mt-1 text-sm text-slate-500">Seeded leads from your local workspace; unchanged by online search.</p>
       </section>
 
       <section className="mt-6 grid gap-4">
-        {rankedLeads.map(({ lead, leadScore: scored, underwriting, rankScore }) => {
+        {rankedDbLeads.map(({ lead, leadScore: scored, underwriting, rankScore }) => {
+          const actionLabel = deriveActionLabel(underwriting);
           return (
             <article key={lead.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
                 <div>
-                  {(() => {
-                    const actionLabel = deriveActionLabel(underwriting);
-                    return (
                   <div className="flex flex-wrap gap-2">
                     <Badge tone="slate">{lead.source.replace("_", " ")}</Badge>
                     <Badge tone={scoreTone(scored.opportunityScore)}>Opportunity {scored.opportunityScore}/100</Badge>
@@ -62,8 +127,6 @@ export default async function DealFinderPage() {
                       {actionLabel}
                     </Badge>
                   </div>
-                    );
-                  })()}
                   <h2 className="mt-3 text-xl font-bold text-slate-950">{lead.property.address}</h2>
                   <p className="text-sm text-slate-500">
                     {lead.property.city}, {lead.property.stateProvince} {lead.property.postalCode}
