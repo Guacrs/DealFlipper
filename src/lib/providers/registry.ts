@@ -1,4 +1,5 @@
 import type { ListingProvider } from "./types";
+import { getApifyListingProvider } from "./apifyListingProvider";
 import { mockListingProvider } from "./mockListingProvider";
 import { getRentCastListingProvider } from "./rentcastListingProvider";
 
@@ -14,7 +15,11 @@ export function getListingProvider(name = process.env.LISTING_PROVIDER ?? "mock"
     return getRentCastListingProvider();
   }
 
+  if (name === "apify") {
+    return getApifyListingProvider();
+  }
+
   throw new Error(
-    `Unknown LISTING_PROVIDER "${name}". Supported values: mock, rentcast. Future: attom, realtor_ddf, manual_csv, apify.`,
+    `Unknown LISTING_PROVIDER "${name}". Supported values: mock, rentcast, apify. Future: attom, realtor_ddf, manual_csv.`,
   );
 }
