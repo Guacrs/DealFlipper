@@ -14,6 +14,8 @@ type Defaults = {
   propertyType: string;
   limit: string;
   mode: "strict" | "relaxed";
+  listingProvider: "mock" | "mock_zillow" | "rentcast" | "apify";
+  arvProvider: "mock" | "rentcast";
 };
 
 export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
@@ -58,6 +60,22 @@ export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
         <select className={inputClass} name="mode" defaultValue={defaults.mode}>
           <option value="strict">Strict (likely deals only)</option>
           <option value="relaxed">Relaxed (include borderline)</option>
+        </select>
+      </label>
+      <label className={labelClass}>
+        Listings
+        <select className={inputClass} name="listingProvider" defaultValue={defaults.listingProvider}>
+          <option value="mock">mock (all)</option>
+          <option value="mock_zillow">mock_zillow</option>
+          <option value="rentcast">rentcast</option>
+          <option value="apify">apify</option>
+        </select>
+      </label>
+      <label className={labelClass}>
+        ARV
+        <select className={inputClass} name="arvProvider" defaultValue={defaults.arvProvider}>
+          <option value="mock">mock</option>
+          <option value="rentcast">rentcast</option>
         </select>
       </label>
       <div className="flex items-end md:col-span-2 lg:col-span-6">

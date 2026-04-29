@@ -537,11 +537,13 @@ export const mockListingProvider: ListingProvider = {
     const minPrice = input.minPrice ?? 0;
     const maxPrice = input.maxPrice ?? Number.POSITIVE_INFINITY;
     const typeFilter = input.propertyType?.trim().toLowerCase();
+    const sourceFilter = input.sourceFilter?.trim().toLowerCase();
 
     const filtered = MOCK_INVENTORY.filter((listing) => {
       if (normalizeToken(listing.city) !== city) return false;
       if (normalizeToken(listing.region) !== region) return false;
       if (listing.country !== input.country) return false;
+      if (sourceFilter && sourceFilter !== "all" && normalizeToken(listing.source) !== sourceFilter) return false;
       const price = listing.price ?? 0;
       if (price < minPrice || price > maxPrice) return false;
       if (typeFilter && typeFilter !== "all" && !listing.propertyType.toLowerCase().includes(typeFilter)) return false;

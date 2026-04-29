@@ -39,6 +39,8 @@ export type ListingSearchResult = {
   accepted: RankedListingOpportunity[];
   rejected: RejectedListingOpportunity[];
   mode: FinderMode;
+  listingProvider: string;
+  arvProvider: string;
 };
 
 /**
@@ -48,9 +50,11 @@ export async function searchAndRankListings(
   input: ListingSearchInput,
   settings: UnderwritingSettings,
   mode: FinderMode = "strict",
+  listingProviderName?: string,
+  arvProviderName?: string,
 ): Promise<ListingSearchResult> {
-  const provider = getListingProvider();
-  const arvProvider = getArvProvider();
+  const provider = getListingProvider(listingProviderName);
+  const arvProvider = getArvProvider(arvProviderName);
   const listings = await provider.searchListings(input);
 
   const rows = await Promise.all(
@@ -138,5 +142,7 @@ export async function searchAndRankListings(
     accepted: accepted.slice(0, FINDER_MAX_RESULTS),
     rejected,
     mode,
+    listingProvider: provider.name,
+    arvProvider: arvProvider.name,
   };
 }
