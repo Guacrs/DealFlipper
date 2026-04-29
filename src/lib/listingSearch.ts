@@ -18,6 +18,11 @@ const FINDER_MIN_OPPORTUNITY_SCORE = 60;
 const FINDER_MIN_PROJECTED_PROFIT = 20_000;
 const FINDER_MIN_ARV_GAP_RATIO = 0.15;
 const FINDER_MAX_RESULTS = 10;
+const RELAXED_MIN_OPPORTUNITY_SCORE = 50;
+const RELAXED_MIN_PROJECTED_PROFIT = 10_000;
+const RELAXED_MIN_ARV_GAP_RATIO = 0.1;
+
+export type FinderMode = "strict" | "relaxed";
 
 export type RankedListingOpportunity = {
   listing: import("@/lib/providers/types").RawListing;
@@ -33,6 +38,7 @@ export type RejectedListingOpportunity = RankedListingOpportunity & {
 export type ListingSearchResult = {
   accepted: RankedListingOpportunity[];
   rejected: RejectedListingOpportunity[];
+  mode: FinderMode;
 };
 
 /**
@@ -41,6 +47,7 @@ export type ListingSearchResult = {
 export async function searchAndRankListings(
   input: ListingSearchInput,
   settings: UnderwritingSettings,
+  mode: FinderMode = "strict",
 ): Promise<ListingSearchResult> {
   const provider = getListingProvider();
   const arvProvider = getArvProvider();
@@ -83,6 +90,17 @@ export async function searchAndRankListings(
 
   const accepted: RankedListingOpportunity[] = [];
   const rejected: RejectedListingOpportunity[] = [];
+  const gate = mode === "relaxed"
+    ? {
+        minArvGapRatio: RELAXED_MIN_ARV_GAP_RATIO,
+        minOpportunityScore: RELAXED_MIN_OPPORTUNITY_SCORE,
+        minProjectedProfit: RELAXED_MIN_PROJECTED_PROFIT,
+      }
+    : {
+        minArvGapRatio: FINDER_MIN_ARV_GAP_RATIO,
+        minOpportunityScore: FINDER_MIN_OPPORTUNITY_SCORE,
+        minProjectedProfit: FINDER_MIN_PROJECTED_PROFIT,
+      };
 
   for (const row of rows) {
     const { listing, opportunity, arvEstimate } = row;
@@ -95,13 +113,13 @@ export async function searchAndRankListings(
     if ((listing.squareFootage ?? 0) <= 0) {
       rejectionReasons.push("Missing square footage");
     }
-    if (gap <= FINDER_MIN_ARV_GAP_RATIO) {
+    if (gap <= gate.minArvGapRatio) {
       rejectionReasons.push("ARV gap too low");
     }
-    if (opportunity.score.opportunityScore <= FINDER_MIN_OPPORTUNITY_SCORE) {
+    if (opportunity.score.opportunityScore <= gate.minOpportunityScore) {
       rejectionReasons.push("Opportunity score too low");
     }
-    if (opportunity.underwriting.projectedNetProfit <= FINDER_MIN_PROJECTED_PROFIT) {
+    if (opportunity.underwriting.projectedNetProfit <= gate.minProjectedProfit) {
       rejectionReasons.push("Projected profit too low");
     }
 
@@ -119,5 +137,6 @@ export async function searchAndRankListings(
   return {
     accepted: accepted.slice(0, FINDER_MAX_RESULTS),
     rejected,
+    mode,
   };
 }

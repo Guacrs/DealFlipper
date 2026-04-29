@@ -13,6 +13,7 @@ type Defaults = {
   maxPrice: string;
   propertyType: string;
   limit: string;
+  mode: "strict" | "relaxed";
 };
 
 export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
@@ -51,6 +52,13 @@ export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
       <label className={labelClass}>
         Result limit
         <input className={inputClass} name="limit" type="number" min={1} max={50} defaultValue={defaults.limit} />
+      </label>
+      <label className={labelClass}>
+        Mode
+        <select className={inputClass} name="mode" defaultValue={defaults.mode}>
+          <option value="strict">Strict (likely deals only)</option>
+          <option value="relaxed">Relaxed (include borderline)</option>
+        </select>
       </label>
       <div className="flex items-end md:col-span-2 lg:col-span-6">
         <button

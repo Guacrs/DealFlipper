@@ -9,6 +9,11 @@ export type ListingSearchInput = {
   limit?: number;
   /** When set, only listings whose property type contains this string (case-insensitive). */
   propertyType?: string;
+  /**
+   * Optional finder strictness passed through by the UI.
+   * Listing providers may ignore this; listingSearch uses it for filtering thresholds.
+   */
+  mode?: "strict" | "relaxed";
 };
 
 export type RawListing = {

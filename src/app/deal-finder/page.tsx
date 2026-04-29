@@ -10,6 +10,7 @@ import { getLeads, getSettings } from "@/lib/deals";
 import { formatCurrency } from "@/lib/format";
 import { settingsToUnderwritingSettings } from "@/lib/mappers";
 import type { ListingCountry } from "@/lib/providers/types";
+import type { FinderMode } from "@/lib/listingSearch";
 
 type PageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -31,6 +32,8 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
   const propertyType = param(resolved, "propertyType")?.trim() ?? "all";
   const limitRaw = param(resolved, "limit");
   const limit = limitRaw ? Math.min(Math.max(Number(limitRaw), 1), 50) : 25;
+  const modeRaw = param(resolved, "mode")?.trim().toLowerCase();
+  const mode: FinderMode = modeRaw === "relaxed" ? "relaxed" : "strict";
 
   const [settingsRecord, dbLeads] = await Promise.all([getSettings(), getLeads()]);
   const settings = settingsToUnderwritingSettings(settingsRecord);
@@ -46,6 +49,7 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
           maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
           limit,
           propertyType: propertyType === "all" ? undefined : propertyType,
+          mode,
         },
         settings,
       )
@@ -87,6 +91,7 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
               maxPrice: maxPrice !== undefined && Number.isFinite(maxPrice) ? String(maxPrice) : "",
               propertyType: propertyType || "all",
               limit: String(limit),
+              mode,
             }}
           />
         </Suspense>
@@ -110,8 +115,9 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
             </div>
           ) : (
             <p className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-sm text-slate-600">
-              No listings passed the strict deal gates (opportunity score above 60, projected profit above $20,000, top 10 only). Try another city or raise max
-              price. Mock inventory includes Cleveland OH, Flint MI, Milwaukee WI, and Hamilton ON.
+              No listings passed the {mode} deal gates. {mode === "strict"
+                ? "Strict mode requires opportunity > 60, projected profit > $20,000, ARV gap > 15%, and complete core fields."
+                : "Relaxed mode still filters obvious low-quality rows but keeps borderline leads for manual review."} Try another city or raise max price.
             </p>
           )}
         </section>
