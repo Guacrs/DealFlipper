@@ -37,6 +37,11 @@ export function ListingResultCard({ listing, opportunity, arvEstimate }: Props) 
               {actionLabel}
             </Badge>
             {actionable ? <Badge tone="green">Worth acting on</Badge> : null}
+            {opportunity.lead.arvMergeDecision ? (
+              <span title="How final listing ARV was chosen (provider vs heuristic)">
+                <Badge tone="slate">ARV: {opportunity.lead.arvMergeDecision.replace(/_/g, " ")}</Badge>
+              </span>
+            ) : null}
           </div>
           <h2 className="mt-3 truncate text-xl font-bold text-slate-950">{listing.address}</h2>
           <p className="text-sm text-slate-500">

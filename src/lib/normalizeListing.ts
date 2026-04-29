@@ -1,5 +1,5 @@
 import type { ArvEstimate } from "@/lib/arvProviders/types";
-import type { LeadInput } from "@/lib/leadScoring";
+import type { ArvMergeDecision, LeadInput } from "@/lib/leadScoring";
 import type { RawListing } from "@/lib/providers/types";
 
 const DISTRESS_KEYWORDS: Array<{ match: RegExp; label: string }> = [
@@ -72,20 +72,49 @@ function heuristicArv(listing: RawListing) {
   return Math.round(price * multiplier);
 }
 
+function pickMergedArv(
+  arvEstimate: ArvEstimate | null | undefined,
+  heuristic: number | null,
+): { estimatedArv: number | null; arvMergeDecision: ArvMergeDecision } {
+  const providerArv =
+    arvEstimate?.estimatedArv && arvEstimate.estimatedArv > 0 ? Math.round(arvEstimate.estimatedArv) : null;
+  const src = (arvEstimate?.source ?? "").toLowerCase();
+  const isMock = src === "mock" || src === "mock_arv";
+  const isTrusted = src === "rentcast" || src === "attom";
+
+  if (providerArv != null && isTrusted) {
+    return { estimatedArv: providerArv, arvMergeDecision: "provider" };
+  }
+
+  if (providerArv != null && isMock) {
+    if (heuristic != null && heuristic > 0) {
+      return { estimatedArv: Math.max(providerArv, heuristic), arvMergeDecision: "mock_max" };
+    }
+    return { estimatedArv: providerArv, arvMergeDecision: "provider" };
+  }
+
+  if (providerArv != null) {
+    if (heuristic != null && heuristic > 0) {
+      return { estimatedArv: Math.min(providerArv, heuristic), arvMergeDecision: "conservative_min" };
+    }
+    return { estimatedArv: providerArv, arvMergeDecision: "provider" };
+  }
+
+  if (heuristic != null && heuristic > 0) {
+    return { estimatedArv: heuristic, arvMergeDecision: "heuristic" };
+  }
+
+  return { estimatedArv: null, arvMergeDecision: "heuristic" };
+}
+
 /**
  * Map a provider-agnostic raw listing into the lead shape consumed by `scoreLead` / `rankLeads`.
- * When `arvEstimate` returns a positive `estimatedArv`, it overrides the description-only heuristic.
+ * ARV merge depends on provider: mock uses max(AVM, heuristic); trusted AVM uses provider only; unknown uses min when both exist.
  */
 export function normalizeListingToLead(listing: RawListing, arvEstimate?: ArvEstimate | null): LeadInput {
   const distressSignals = extractDistressSignals(listing.description);
   const heuristic = heuristicArv(listing);
-  const providerArv =
-    arvEstimate?.estimatedArv && arvEstimate.estimatedArv > 0 ? Math.round(arvEstimate.estimatedArv) : null;
-  // Use the higher of provider AVM and listing heuristic so mock regional medians do not erase distress-driven upside.
-  const estimatedArv =
-    heuristic != null && providerArv != null
-      ? Math.max(heuristic, providerArv)
-      : (providerArv ?? heuristic);
+  const { estimatedArv, arvMergeDecision } = pickMergedArv(arvEstimate ?? null, heuristic);
   const price = listing.price ?? null;
   const estimatedEquity = estimatedArv && price ? Math.max(estimatedArv - price, 0) : null;
   const riskFlags = estimatedArv ? null : "Missing ARV — no AVM/heuristic available";
@@ -96,6 +125,7 @@ export function normalizeListingToLead(listing: RawListing, arvEstimate?: ArvEst
     askingPrice: price,
     estimatedArv,
     estimatedEquity,
+    arvMergeDecision,
     daysOnMarket: listing.daysOnMarket,
     distressSignals,
     riskFlags,
@@ -128,12 +158,16 @@ export function buildLeadNotesFromListing(listing: RawListing) {
   return parts.join("\n\n");
 }
 
-export function formatArvEstimateNotes(estimate: ArvEstimate) {
+export function formatArvEstimateNotes(estimate: ArvEstimate, arvMergeDecision?: ArvMergeDecision | null) {
   const lines = [
     `ARV provider: ${estimate.source}`,
     estimate.estimatedArv ? `Estimated ARV: ${Math.round(estimate.estimatedArv).toLocaleString()}` : "Estimated ARV: unavailable",
     `ARV confidence (provider): ${estimate.confidence}/100`,
   ];
+
+  if (arvMergeDecision) {
+    lines.push(`ARV merge: ${arvMergeDecision}`);
+  }
 
   if (estimate.lowArv && estimate.highArv) {
     lines.push(`ARV range: ${Math.round(estimate.lowArv).toLocaleString()} – ${Math.round(estimate.highArv).toLocaleString()}`);

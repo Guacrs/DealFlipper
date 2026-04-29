@@ -11,6 +11,9 @@ import type { ArvEstimate } from "@/lib/arvProviders/types";
 
 export type LeadSource = "MLS" | "foreclosure" | "off-market" | "auction" | "tax_lien" | string;
 
+/** How listing ARV was chosen when combining AVM vs description heuristic (deal-finder / ingestion). */
+export type ArvMergeDecision = "provider" | "heuristic" | "mock_max" | "conservative_min";
+
 export type PriceHistoryEvent = {
   date: Date | string;
   price: number;
@@ -43,6 +46,8 @@ export type LeadInput = {
     baths?: number | null;
     yearBuilt?: number | null;
   };
+  /** Set when normalizing from listing + ArvEstimate; used for UI/debug and deal notes. */
+  arvMergeDecision?: ArvMergeDecision;
 };
 
 export type LeadScore = {

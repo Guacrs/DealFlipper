@@ -182,7 +182,7 @@ export async function createDealFromLead(formData: FormData) {
 
   const notesFromForm = stringValue(formData, "notes") || null;
   const listingNotes = rawListing ? buildLeadNotesFromListing(rawListing) : "";
-  const arvNotes = arvEstimate ? formatArvEstimateNotes(arvEstimate) : "";
+  const arvNotes = arvEstimate ? formatArvEstimateNotes(arvEstimate, lead?.arvMergeDecision) : "";
   const combinedNotes = [notesFromForm, listingNotes, arvNotes].filter(Boolean).join("\n\n---\n\n");
 
   const property = await prisma.property.create({
