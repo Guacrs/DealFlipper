@@ -100,7 +100,8 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
             </div>
           ) : (
             <p className="mt-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-sm text-slate-600">
-              No mock listings matched this search. Adjust city, region, country, max price, or property type.
+              No listings passed the strict deal gates (opportunity score above 60, projected profit above $20,000, top 10 only). Try another city or raise max
+              price. Mock inventory includes Cleveland OH, Flint MI, Milwaukee WI, and Hamilton ON.
             </p>
           )}
         </section>

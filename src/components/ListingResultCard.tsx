@@ -1,6 +1,6 @@
 import { createDealFromLead } from "@/app/actions";
 import { Badge, scoreTone } from "@/components/Badge";
-import { deriveActionLabel } from "@/lib/actionLayer";
+import { deriveActionLabel, isActionableDeal } from "@/lib/actionLayer";
 import type { RankedLeadOpportunity } from "@/lib/leadScoring";
 import { formatCurrency } from "@/lib/format";
 import { listingResultKey } from "@/lib/normalizeListing";
@@ -14,6 +14,7 @@ type Props = {
 export function ListingResultCard({ listing, opportunity }: Props) {
   const { score, underwriting } = opportunity;
   const actionLabel = deriveActionLabel(underwriting);
+  const actionable = opportunity.isActionable ?? isActionableDeal(underwriting);
   const arvDisplay = listing.price && underwriting.arv ? formatCurrency(underwriting.arv) : "—";
 
   return (
@@ -28,6 +29,7 @@ export function ListingResultCard({ listing, opportunity }: Props) {
             <Badge tone={actionLabel === "Call" ? "green" : actionLabel === "Offer" ? "blue" : actionLabel === "Review" ? "yellow" : "red"}>
               {actionLabel}
             </Badge>
+            {actionable ? <Badge tone="green">Worth acting on</Badge> : null}
           </div>
           <h2 className="mt-3 truncate text-xl font-bold text-slate-950">{listing.address}</h2>
           <p className="text-sm text-slate-500">

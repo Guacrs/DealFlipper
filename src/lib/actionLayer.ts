@@ -39,3 +39,12 @@ export function actionFromRecommendation(recommendation: Recommendation): Action
   if (recommendationRank(recommendation) >= 1) return "Review";
   return "Pass";
 }
+
+/** True when underwriting says Offer with tolerable fragility and enough data confidence. */
+export function isActionableDeal(summary: UnderwritingSummary): boolean {
+  return (
+    summary.recommendation === "Offer" &&
+    summary.fragilityScore < 65 &&
+    summary.confidenceScore > 60
+  );
+}

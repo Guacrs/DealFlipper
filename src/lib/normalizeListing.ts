@@ -40,8 +40,35 @@ function heuristicArv(listing: RawListing) {
   }
 
   const distress = extractDistressSignals(listing.description);
-  const discount = distress.length >= 2 ? 1.32 : distress.length === 1 ? 1.24 : 1.18;
-  return Math.round(price * discount);
+  const desc = listing.description?.toLowerCase() ?? "";
+  const hasForeclosure =
+    distress.some((s) => s.includes("foreclosure")) || /\bforeclosure\b|\breo\b|\bbank owned\b/i.test(desc);
+  const hasEstate = distress.some((s) => s.includes("estate"));
+  const hasPriceCut = distress.some((s) => s.includes("price reduced")) || /\bprice reduced\b|\bmajor price\b/i.test(desc);
+
+  // Heuristic exit value until comp/API AVM: strong distress implies larger spread vs. list (still capped).
+  let multiplier = 1.12;
+  if (distress.length === 0) {
+    multiplier = 1.12;
+  } else if (distress.length === 1) {
+    multiplier = 1.42;
+  } else {
+    multiplier = 2.25;
+  }
+
+  if (hasForeclosure) multiplier *= 1.1;
+  if (hasEstate) multiplier *= 1.06;
+  if (hasPriceCut) multiplier *= 1.06;
+
+  // Many simultaneous distress signals usually imply a larger spread vs. list until comps prove otherwise.
+  if (distress.length >= 4) {
+    multiplier = Math.max(multiplier, 2.9);
+  } else if (distress.length >= 3) {
+    multiplier = Math.max(multiplier, 2.82);
+  }
+
+  multiplier = Math.min(multiplier, 2.95);
+  return Math.round(price * multiplier);
 }
 
 /**

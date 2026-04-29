@@ -70,6 +70,8 @@ export type RankedLeadOpportunity<TLead extends LeadInput = LeadInput> = {
   underwriting: UnderwritingSummary;
   rankScore: number;
   rankingScore: number;
+  /** Set in deal-finder pipeline when listing passes strict “worth acting on” gates. */
+  isActionable?: boolean;
 };
 
 function normalizeSignals(signals: string[] | string | null | undefined) {
@@ -110,12 +112,15 @@ export function scoreLead(lead: LeadInput): LeadScore {
   const price = lead.askingPrice ?? arv;
   const signals = normalizeSignals(lead.distressSignals);
   const riskCount = normalizeSignals(lead.riskFlags).length;
+  const signalsLower = signals.map((s) => s.toLowerCase());
 
   // ARV gap is the primary lead quality signal; full credit requires a 35%+ discount to ARV.
   const arvGapPercent = arv > 0 ? ((arv - price) / arv) * 100 : 0;
+  const arvGapRatio = arv > 0 ? (arv - price) / arv : 0;
   const baseArvGapScore = clamp((arvGapPercent / 35) * 45, 0, 45);
-  const arvGapPenalty = arvGapPercent < 15 ? 12 : 0;
-  const arvGapBoost = arvGapPercent > 30 ? 8 : 0;
+  // Primary margin signal: thin discount vs. strong discount (ratio-based, not only component score).
+  const arvGapPenalty = arvGapRatio < 0.15 ? 20 : arvGapPercent < 15 ? 12 : 0;
+  const arvGapBoost = arvGapRatio > 0.3 ? 25 : arvGapPercent > 30 ? 8 : 0;
   const arvGapScore = clamp(baseArvGapScore - arvGapPenalty + arvGapBoost, 0, 45);
 
   // DOM score rewards enough market exposure to create seller motivation, but penalizes stale inventory.
@@ -129,6 +134,12 @@ export function scoreLead(lead: LeadInput): LeadScore {
   // Distress score rewards verifiable motivation signals, capped to avoid over-weighting noisy lists.
   const distressScore = clamp(signals.length * 4, 0, 16);
 
+  // Killer signals: foreclosure, estate, and explicit repricing language should dominate weak leads.
+  let killerDistressBoost = 0;
+  if (signalsLower.some((s) => s.includes("foreclosure"))) killerDistressBoost += 20;
+  if (signalsLower.some((s) => s.includes("estate"))) killerDistressBoost += 15;
+  if (signalsLower.some((s) => s.includes("price reduced") || s.includes("price cut"))) killerDistressBoost += 12;
+
   // Liquidity protects against leads that look cheap because exit demand is weak.
   const marketLiquidity = clamp(lead.marketDemandScore ?? lead.market?.liquidityScore ?? 60, 0, 100);
   const liquidityScore = marketLiquidity * 0.15;
@@ -136,14 +147,18 @@ export function scoreLead(lead: LeadInput): LeadScore {
   const trend = lead.market?.priceTrendPercent ?? 0;
   const liquidityRiskPenalty = clamp(Math.max(marketDom - 75, 0) / 5 + Math.max(-trend, 0) * 2 + riskCount * 3, 0, 20);
 
+  const opportunityScore = Math.round(
+    clamp(arvGapScore + domScore + priceDropScore + distressScore + liquidityScore + killerDistressBoost - liquidityRiskPenalty, 0, 100),
+  );
+
   return {
-    opportunityScore: Math.round(clamp(arvGapScore + domScore + priceDropScore + distressScore + liquidityScore - liquidityRiskPenalty, 0, 100)),
+    opportunityScore,
     arvGapScore: Math.round(arvGapScore),
     arvGapPercent: Number(arvGapPercent.toFixed(1)),
     domScore: Math.round(domScore),
     priceDropScore: Math.round(priceDropScore),
     priceDropPercent: Number(dropPercent.toFixed(1)),
-    distressScore: Math.round(distressScore),
+    distressScore: Math.round(distressScore + killerDistressBoost),
     liquidityScore: Math.round(liquidityScore),
     liquidityRiskPenalty: Math.round(liquidityRiskPenalty),
   };

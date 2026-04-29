@@ -1,8 +1,13 @@
 import { underwriteDeal, type UnderwritingSettings } from "@/lib/analysis";
+import { isActionableDeal } from "@/lib/actionLayer";
 import { leadToDealInput, rankOpportunityScore, scoreLead, type RankedLeadOpportunity } from "@/lib/leadScoring";
 import { normalizeListingToLead } from "@/lib/normalizeListing";
 import { getListingProvider } from "@/lib/providers/registry";
 import type { ListingSearchInput } from "@/lib/providers/types";
+
+const FINDER_MIN_OPPORTUNITY_SCORE = 60;
+const FINDER_MIN_PROJECTED_PROFIT = 20_000;
+const FINDER_MAX_RESULTS = 10;
 
 export type RankedListingOpportunity = {
   listing: import("@/lib/providers/types").RawListing;
@@ -32,10 +37,19 @@ export async function searchAndRankListings(
       underwriting,
       rankScore: rankingScore,
       rankingScore,
+      isActionable: isActionableDeal(underwriting),
     };
 
     return { listing, opportunity };
   });
 
-  return rows.sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+  const filtered = rows
+    .filter(
+      ({ opportunity }) =>
+        opportunity.score.opportunityScore > FINDER_MIN_OPPORTUNITY_SCORE &&
+        opportunity.underwriting.projectedNetProfit > FINDER_MIN_PROJECTED_PROFIT,
+    )
+    .sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+
+  return filtered.slice(0, FINDER_MAX_RESULTS);
 }
