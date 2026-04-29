@@ -37,7 +37,7 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
   const rankedDbLeads = rankLeadOpportunities(dbLeads, settings);
 
   const hasOnlineSearch = Boolean(city && region);
-  const rankedListings = hasOnlineSearch
+  const listingSearch = hasOnlineSearch
     ? await searchAndRankListings(
         {
           city,
@@ -49,7 +49,9 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
         },
         settings,
       )
-    : [];
+    : null;
+  const rankedListings = listingSearch?.accepted ?? [];
+  const rejectedListings = listingSearch?.rejected ?? [];
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -111,6 +113,41 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
               No listings passed the strict deal gates (opportunity score above 60, projected profit above $20,000, top 10 only). Try another city or raise max
               price. Mock inventory includes Cleveland OH, Flint MI, Milwaukee WI, and Hamilton ON.
             </p>
+          )}
+        </section>
+      ) : null}
+
+      {hasOnlineSearch ? (
+        <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-bold text-slate-950">
+            Rejected listings debug ({rejectedListings.length})
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Shows listings excluded before ranking and why they were filtered out.
+          </p>
+          {rejectedListings.length ? (
+            <ul className="mt-4 space-y-3">
+              {rejectedListings.slice(0, 30).map(({ listing, rejectionReasons, arvGapRatio, opportunity }) => (
+                <li key={`${listing.source}:${listing.sourceId}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-slate-900">
+                      {listing.address} ({listing.city}, {listing.region})
+                    </p>
+                    <span className="text-xs text-slate-500">{formatCurrency(listing.price ?? 0)}</span>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-600">
+                    opp {opportunity.score.opportunityScore} • profit {formatCurrency(opportunity.underwriting.projectedNetProfit)} • ARV gap {(arvGapRatio * 100).toFixed(1)}% • sqft {listing.squareFootage && listing.squareFootage > 0 ? "yes" : "missing"} • price {listing.price && listing.price > 0 ? "yes" : "missing"}
+                  </p>
+                  <ul className="mt-2 list-disc pl-5 text-xs text-rose-700">
+                    {rejectionReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 text-sm text-slate-600">No rejected listings for this query.</p>
           )}
         </section>
       ) : null}

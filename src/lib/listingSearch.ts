@@ -25,13 +25,23 @@ export type RankedListingOpportunity = {
   arvEstimate: ArvEstimate;
 };
 
+export type RejectedListingOpportunity = RankedListingOpportunity & {
+  rejectionReasons: string[];
+  arvGapRatio: number;
+};
+
+export type ListingSearchResult = {
+  accepted: RankedListingOpportunity[];
+  rejected: RejectedListingOpportunity[];
+};
+
 /**
  * Fetches raw listings from the configured provider, normalizes to leads, scores, underwrites, and ranks.
  */
 export async function searchAndRankListings(
   input: ListingSearchInput,
   settings: UnderwritingSettings,
-): Promise<RankedListingOpportunity[]> {
+): Promise<ListingSearchResult> {
   const provider = getListingProvider();
   const arvProvider = getArvProvider();
   const listings = await provider.searchListings(input);
@@ -71,15 +81,43 @@ export async function searchAndRankListings(
     }),
   );
 
-  const filtered = rows.filter(({ opportunity }) => {
+  const accepted: RankedListingOpportunity[] = [];
+  const rejected: RejectedListingOpportunity[] = [];
+
+  for (const row of rows) {
+    const { listing, opportunity, arvEstimate } = row;
+    const rejectionReasons: string[] = [];
     const gap = leadArvGapRatio(opportunity.lead);
-    if (gap <= FINDER_MIN_ARV_GAP_RATIO) return false;
-    if (opportunity.score.opportunityScore <= FINDER_MIN_OPPORTUNITY_SCORE) return false;
-    if (opportunity.underwriting.projectedNetProfit <= FINDER_MIN_PROJECTED_PROFIT) return false;
-    return true;
-  });
 
-  filtered.sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+    if ((listing.price ?? 0) <= 0) {
+      rejectionReasons.push("Missing price");
+    }
+    if ((listing.squareFootage ?? 0) <= 0) {
+      rejectionReasons.push("Missing square footage");
+    }
+    if (gap <= FINDER_MIN_ARV_GAP_RATIO) {
+      rejectionReasons.push("ARV gap too low");
+    }
+    if (opportunity.score.opportunityScore <= FINDER_MIN_OPPORTUNITY_SCORE) {
+      rejectionReasons.push("Opportunity score too low");
+    }
+    if (opportunity.underwriting.projectedNetProfit <= FINDER_MIN_PROJECTED_PROFIT) {
+      rejectionReasons.push("Projected profit too low");
+    }
 
-  return filtered.slice(0, FINDER_MAX_RESULTS);
+    if (rejectionReasons.length > 0) {
+      rejected.push({ listing, opportunity, arvEstimate, rejectionReasons, arvGapRatio: gap });
+      continue;
+    }
+
+    accepted.push(row);
+  }
+
+  accepted.sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+  rejected.sort((a, b) => b.opportunity.rankingScore - a.opportunity.rankingScore);
+
+  return {
+    accepted: accepted.slice(0, FINDER_MAX_RESULTS),
+    rejected,
+  };
 }
