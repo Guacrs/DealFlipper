@@ -59,24 +59,48 @@ function mapPropertyType(raw: string | undefined): string | null {
 }
 
 function toRawListing(record: ApifyRecord, fallbackCountry: "US" | "CA"): RawListing | null {
-  const sourceId = pickString(record, ["id", "listingId", "mlsNumber", "uid"]);
-  const address = pickString(record, ["formattedAddress", "address", "fullAddress", "streetAddress", "addressLine1"]);
+  const localId = record.localId;
+  const urls = record.urls;
+  const providers = record.providers;
+  const gps = record.gps;
+
+  const sourceId =
+    pickString(record, ["id", "listingId", "mlsNumber", "uid"]) ??
+    (localId && typeof localId === "object"
+      ? pickString(localId as ApifyRecord, ["realtor", "zillow", "rightmove", "apartments", "zumper"])
+      : null);
+
+  const street = pickString(record, ["street", "addressLine1", "streetAddress", "address"]);
   const city = pickString(record, ["city"]);
   const region = pickString(record, ["state", "province", "region"]);
-  const postalCode = pickString(record, ["zipCode", "postalCode", "zip"]);
+  const postalCode = pickString(record, ["zip", "zipCode", "postalCode"]);
+  const formattedAddress = pickString(record, ["formattedAddress", "fullAddress"]);
+  const address = formattedAddress ?? [street, city, region, postalCode].filter(Boolean).join(", ");
 
   if (!sourceId || !address || !city || !region) {
     console.warn("[apifyListingProvider] Malformed record skipped (missing id/address/city/region)");
     return null;
   }
 
-  const listingUrl = pickString(record, ["listingUrl", "url", "sourceUrl", "detailUrl"]);
+  const listingUrl =
+    pickString(record, ["listingUrl", "url", "sourceUrl", "detailUrl"]) ??
+    (urls && typeof urls === "object"
+      ? pickString(urls as ApifyRecord, ["realtor", "zillow", "rightmove", "apartments", "zumper"])
+      : null);
   const description = pickString(record, ["description", "publicRemarks", "remarks"]);
   const propertyType = pickString(record, ["propertyType", "type"]) ?? "single_family";
   const country = (pickString(record, ["country"])?.toUpperCase() as "US" | "CA" | null) ?? fallbackCountry;
+  const providerName =
+    Array.isArray(providers) && providers.length > 0 && typeof providers[0] === "string"
+      ? providers[0]
+      : "apify";
+  const photos =
+    urls && typeof urls === "object" && "pictures" in record && typeof record.pictures === "object"
+      ? pickPhotos(record)
+      : pickPhotos(record);
 
   return {
-    source: "apify",
+    source: `apify_${providerName}`,
     sourceId,
     listingUrl,
     address,
@@ -91,13 +115,14 @@ function toRawListing(record: ApifyRecord, fallbackCountry: "US" | "CA"): RawLis
     propertyType,
     daysOnMarket: pickNumber(record, ["daysOnMarket", "dom"]),
     description,
-    photos: pickPhotos(record),
-    latitude: pickNumber(record, ["latitude", "lat"]),
-    longitude: pickNumber(record, ["longitude", "lng", "lon"]),
+    photos,
+    latitude: pickNumber(record, ["latitude", "lat"]) ?? (gps && typeof gps === "object" ? pickNumber(gps as ApifyRecord, ["lat"]) : null),
+    longitude: pickNumber(record, ["longitude", "lng", "lon"]) ?? (gps && typeof gps === "object" ? pickNumber(gps as ApifyRecord, ["lng", "lon"]) : null),
   };
 }
 
 function createApifyListingProvider(token: string, actorId: string): ListingProvider {
+  const baseUrl = (process.env.APIFY_BASE_URL ?? APIFY_BASE_URL).replace(/\/$/, "");
   return {
     name: "apify",
     async searchListings(input: ListingSearchInput): Promise<RawListing[]> {
@@ -106,20 +131,25 @@ function createApifyListingProvider(token: string, actorId: string): ListingProv
         return [];
       }
 
+      const regionLabel = input.country === "CA" ? "province" : "state";
+      const location = `${input.city}, ${input.region}`;
       const payload = {
+        location,
+        offerTypes: ["sale"],
+        providers: ["realtor"],
+        units: "metric",
+        maxResultsPerProvider: Math.min(Math.max(input.limit ?? 25, 1), 100),
+        deduplicateResults: false,
+        // Include optional fields for actors that support more detailed filtering.
         city: input.city,
-        region: input.region,
-        state: input.region,
-        province: input.region,
+        [regionLabel]: input.region,
         country: input.country,
         maxPrice: input.maxPrice,
         minPrice: input.minPrice,
-        limit: Math.min(Math.max(input.limit ?? 25, 1), 100),
-        maxItems: Math.min(Math.max(input.limit ?? 25, 1), 100),
         propertyType: mapPropertyType(input.propertyType ?? undefined),
       };
 
-      const url = `${APIFY_BASE_URL}/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?format=json&clean=true`;
+      const url = `${baseUrl}/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?format=json&clean=true`;
 
       try {
         const response = await fetch(url, {
