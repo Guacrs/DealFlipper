@@ -21,8 +21,8 @@ function param(searchParams: Record<string, string | string[] | undefined>, key:
   return Array.isArray(value) ? value[0] : value;
 }
 
-function listingProviderFromParam(value: string | undefined): "mock" | "mock_zillow" | "rentcast" | "apify" {
-  if (value === "rentcast" || value === "apify" || value === "mock_zillow") return value;
+function listingProviderFromParam(value: string | undefined): "mock" | "mock_zillow" | "rentcast" | "apify" | "octoparse_csv" {
+  if (value === "rentcast" || value === "apify" || value === "mock_zillow" || value === "octoparse_csv") return value;
   return "mock";
 }
 

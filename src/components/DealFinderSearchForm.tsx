@@ -14,7 +14,7 @@ type Defaults = {
   propertyType: string;
   limit: string;
   mode: "strict" | "relaxed";
-  listingProvider: "mock" | "mock_zillow" | "rentcast" | "apify";
+  listingProvider: "mock" | "mock_zillow" | "rentcast" | "apify" | "octoparse_csv";
   arvProvider: "mock" | "rentcast";
 };
 
@@ -69,6 +69,7 @@ export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
           <option value="mock_zillow">mock_zillow</option>
           <option value="rentcast">rentcast</option>
           <option value="apify">apify</option>
+          <option value="octoparse_csv">octoparse_csv</option>
         </select>
       </label>
       <label className={labelClass}>
