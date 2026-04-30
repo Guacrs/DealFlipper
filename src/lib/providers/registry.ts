@@ -1,6 +1,7 @@
 import type { ListingProvider } from "./types";
 import { getApifyListingProvider } from "./apifyListingProvider";
 import { mockListingProvider } from "./mockListingProvider";
+import { getOctoparseCsvProvider } from "./octoparseCsvProvider";
 import { getRentCastListingProvider } from "./rentcastListingProvider";
 
 /**
@@ -19,7 +20,11 @@ export function getListingProvider(name = process.env.LISTING_PROVIDER ?? "mock"
     return getApifyListingProvider();
   }
 
+  if (name === "octoparse_csv") {
+    return getOctoparseCsvProvider();
+  }
+
   throw new Error(
-    `Unknown LISTING_PROVIDER "${name}". Supported values: mock, rentcast, apify. Future: attom, realtor_ddf, manual_csv.`,
+    `Unknown LISTING_PROVIDER "${name}". Supported values: mock, rentcast, apify, octoparse_csv. Future: attom, realtor_ddf, manual_csv.`,
   );
 }

@@ -14,6 +14,10 @@ export type ListingSearchInput = {
    * Listing providers may ignore this; listingSearch uses it for filtering thresholds.
    */
   mode?: "strict" | "relaxed";
+  /**
+   * Optional source filter primarily for mock data debugging (e.g., "mock_zillow").
+   */
+  sourceFilter?: string;
 };
 
 export type RawListing = {

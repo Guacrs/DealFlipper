@@ -21,6 +21,16 @@ function param(searchParams: Record<string, string | string[] | undefined>, key:
   return Array.isArray(value) ? value[0] : value;
 }
 
+function listingProviderFromParam(value: string | undefined): "mock" | "mock_zillow" | "rentcast" | "apify" | "octoparse_csv" {
+  if (value === "rentcast" || value === "apify" || value === "mock_zillow" || value === "octoparse_csv") return value;
+  return "mock";
+}
+
+function arvProviderFromParam(value: string | undefined): "mock" | "rentcast" {
+  if (value === "rentcast") return value;
+  return "mock";
+}
+
 export default async function DealFinderPage({ searchParams }: PageProps) {
   const resolved = (await searchParams) ?? {};
   const city = param(resolved, "city")?.trim() ?? "";
@@ -34,6 +44,9 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
   const limit = limitRaw ? Math.min(Math.max(Number(limitRaw), 1), 50) : 25;
   const modeRaw = param(resolved, "mode")?.trim().toLowerCase();
   const mode: FinderMode = modeRaw === "relaxed" ? "relaxed" : "strict";
+  const listingProvider = listingProviderFromParam(param(resolved, "listingProvider")?.trim().toLowerCase());
+  const arvProvider = arvProviderFromParam(param(resolved, "arvProvider")?.trim().toLowerCase());
+  const sourceFilter = listingProvider === "mock_zillow" ? "mock_zillow" : undefined;
 
   const [settingsRecord, dbLeads] = await Promise.all([getSettings(), getLeads()]);
   const settings = settingsToUnderwritingSettings(settingsRecord);
@@ -50,8 +63,12 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
           limit,
           propertyType: propertyType === "all" ? undefined : propertyType,
           mode,
+          sourceFilter,
         },
         settings,
+        mode,
+        listingProvider === "mock_zillow" ? "mock" : listingProvider,
+        arvProvider,
       )
     : null;
   const rankedListings = listingSearch?.accepted ?? [];
@@ -71,8 +88,8 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Badge tone="slate">Listings: {process.env.LISTING_PROVIDER ?? "mock"}</Badge>
-          <Badge tone="slate">ARV: {process.env.ARV_PROVIDER ?? "mock"}</Badge>
+          <Badge tone="slate">Listings: {listingSearch?.listingProvider ?? listingProvider}</Badge>
+          <Badge tone="slate">ARV: {listingSearch?.arvProvider ?? arvProvider}</Badge>
         </div>
       </div>
 
@@ -92,6 +109,8 @@ export default async function DealFinderPage({ searchParams }: PageProps) {
               propertyType: propertyType || "all",
               limit: String(limit),
               mode,
+              listingProvider,
+              arvProvider,
             }}
           />
         </Suspense>
