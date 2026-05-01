@@ -11,8 +11,9 @@ import {
   type RankedLeadOpportunity,
 } from "@/lib/leadScoring";
 import { normalizeListingToLead } from "@/lib/normalizeListing";
+import { searchAcrossProvidersWithStats } from "@/lib/providers/multiProviderSearch";
 import { getListingProvider } from "@/lib/providers/registry";
-import type { ListingCountry, ListingSearchInput } from "@/lib/providers/types";
+import type { ListingCountry, ListingProvider, ListingSearchInput, RawListing } from "@/lib/providers/types";
 
 const FINDER_MIN_OPPORTUNITY_SCORE = 60;
 const FINDER_MIN_PROJECTED_PROFIT = 20_000;
@@ -39,6 +40,13 @@ export type ListingSearchResult = {
   accepted: RankedListingOpportunity[];
   rejected: RejectedListingOpportunity[];
   mode: FinderMode;
+  listingProviderSummaries?: {
+    chainIds: string[];
+    searchedProviders: string[];
+    countsByProvider: Record<string, number>;
+    emptyProviders: string[];
+    mergedCount: number;
+  };
 };
 
 /**
@@ -48,10 +56,42 @@ export async function searchAndRankListings(
   input: ListingSearchInput,
   settings: UnderwritingSettings,
   mode: FinderMode = "strict",
+  resolver?: {
+    providers: ListingProvider[];
+    chainIds: string[];
+  },
+  arvProviderName?: string,
 ): Promise<ListingSearchResult> {
-  const provider = getListingProvider();
-  const arvProvider = getArvProvider();
-  const listings = await provider.searchListings(input);
+  const providers = resolver?.providers;
+  const chainIds = resolver?.chainIds ?? [];
+
+  let listings: RawListing[] = [];
+  let listingProviderSummaries: ListingSearchResult["listingProviderSummaries"];
+
+  if (providers && providers.length > 1) {
+    const { listings: merged, stats } = await searchAcrossProvidersWithStats(input, providers);
+    listings = merged;
+    const emptyProviders = stats.searchedProviders.filter((name) => (stats.countsByProvider[name] ?? 0) === 0);
+    listingProviderSummaries = {
+      chainIds,
+      searchedProviders: stats.searchedProviders,
+      countsByProvider: stats.countsByProvider,
+      emptyProviders,
+      mergedCount: merged.length,
+    };
+  } else {
+    const provider = providers?.[0] ?? getListingProvider();
+    listings = await provider.searchListings(input);
+    listingProviderSummaries = {
+      chainIds: chainIds.length ? chainIds : [provider.name],
+      searchedProviders: [provider.name],
+      countsByProvider: { [provider.name]: listings.length },
+      emptyProviders: listings.length === 0 ? [provider.name] : [],
+      mergedCount: listings.length,
+    };
+  }
+
+  const arvProvider = getArvProvider(arvProviderName ?? process.env.ARV_PROVIDER);
 
   const rows = await Promise.all(
     listings.map(async (listing) => {
@@ -138,5 +178,7 @@ export async function searchAndRankListings(
     accepted: accepted.slice(0, FINDER_MAX_RESULTS),
     rejected,
     mode,
+    listingProviderSummaries,
   };
 }
+
