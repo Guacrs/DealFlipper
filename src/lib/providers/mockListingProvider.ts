@@ -121,6 +121,46 @@ const MOCK_INVENTORY: RawListing[] = [
     latitude: 43.25,
     longitude: -79.84,
   },
+  {
+    source: "mock_zillow",
+    sourceId: "zf-ny-001",
+    listingUrl: "https://example.com/zillow/mock-ny-001",
+    address: "120 Example St",
+    city: "Brooklyn",
+    region: "NY",
+    postalCode: "11203",
+    country: "US",
+    price: 185000,
+    squareFootage: 1100,
+    beds: 3,
+    baths: 1,
+    propertyType: "single_family",
+    daysOnMarket: 88,
+    description: "As-is handyman special. Estate — needs full cosmetic and some systems work.",
+    photos: [],
+    latitude: 40.65,
+    longitude: -73.92,
+  },
+  {
+    source: "mock_zillow",
+    sourceId: "zf-ny-002",
+    listingUrl: "https://example.com/zillow/mock-ny-002",
+    address: "55 Fixer Ln",
+    city: "Bronx",
+    region: "NY",
+    postalCode: "10461",
+    country: "US",
+    price: 210000,
+    squareFootage: 1250,
+    beds: 3,
+    baths: 2,
+    propertyType: "single_family",
+    daysOnMarket: 102,
+    description: "Vacant REO feel. Sold as-is — major price reduction. Fixer upper.",
+    photos: [],
+    latitude: 40.84,
+    longitude: -73.83,
+  },
 ];
 
 function normalizeToken(value: string) {
@@ -137,11 +177,13 @@ export const mockListingProvider: ListingProvider = {
     const minPrice = input.minPrice ?? 0;
     const maxPrice = input.maxPrice ?? Number.POSITIVE_INFINITY;
     const typeFilter = input.propertyType?.trim().toLowerCase();
+    const sourceFilter = input.sourceFilter?.trim().toLowerCase();
 
     const filtered = MOCK_INVENTORY.filter((listing) => {
       if (normalizeToken(listing.city) !== city) return false;
       if (normalizeToken(listing.region) !== region) return false;
       if (listing.country !== input.country) return false;
+      if (sourceFilter && sourceFilter !== "all" && normalizeToken(listing.source) !== sourceFilter) return false;
       const price = listing.price ?? 0;
       if (price < minPrice || price > maxPrice) return false;
       if (typeFilter && typeFilter !== "all" && !listing.propertyType.toLowerCase().includes(typeFilter)) return false;

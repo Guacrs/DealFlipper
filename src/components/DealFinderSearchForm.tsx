@@ -14,6 +14,15 @@ type Defaults = {
   propertyType: string;
   limit: string;
   mode: "strict" | "relaxed";
+  listingProviders: string;
+  arvProvider: "mock" | "rentcast" | "";
+  boundsNorth?: string;
+  boundsSouth?: string;
+  boundsEast?: string;
+  boundsWest?: string;
+  centerLat?: string;
+  centerLng?: string;
+  radiusMiles?: string;
 };
 
 export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
@@ -60,6 +69,66 @@ export function DealFinderSearchForm({ defaults }: { defaults: Defaults }) {
           <option value="relaxed">Relaxed (include borderline)</option>
         </select>
       </label>
+      <label className={labelClass}>
+        Listings providers
+        <select className={inputClass} name="listingProviders" defaultValue={defaults.listingProviders}>
+          <option value="">Server default (LISTING_PROVIDER / LISTING_PROVIDERS)</option>
+          <option value="composite">Composite (exactly LISTING_PROVIDERS)</option>
+          <option value="mock">mock</option>
+          <option value="mock_zillow">mock_zillow</option>
+          <option value="rentcast">rentcast</option>
+          <option value="apify">apify</option>
+          <option value="octoparse_csv">octoparse_csv</option>
+          <option value="hud">hud</option>
+          <option value="homepath">homepath</option>
+          <option value="homesteps">homesteps</option>
+          <option value="county_auction">county_auction</option>
+          <option value="rentcast+octoparse_csv">rentcast + octoparse_csv</option>
+          <option value="rentcast+mock">rentcast + mock</option>
+          <option value="mock+hud+homepath+homesteps">mock + hud + homepath + homesteps</option>
+        </select>
+      </label>
+      <label className={labelClass}>
+        ARV
+        <select className={inputClass} name="arvProvider" defaultValue={defaults.arvProvider}>
+          <option value="">Server default</option>
+          <option value="mock">mock</option>
+          <option value="rentcast">rentcast</option>
+        </select>
+      </label>
+
+      <p className="text-xs leading-relaxed text-slate-500 md:col-span-2 lg:col-span-6">
+        Optional bounding box / radius (CSV and mock inventories post-filter rows that have latitude/longitude; RentCast only post-filters.)
+      </p>
+      <label className={labelClass}>
+        Bounds N
+        <input className={inputClass} name="boundsNorth" type="number" step="any" defaultValue={defaults.boundsNorth ?? ""} placeholder="40.81" />
+      </label>
+      <label className={labelClass}>
+        Bounds S
+        <input className={inputClass} name="boundsSouth" type="number" step="any" defaultValue={defaults.boundsSouth ?? ""} placeholder="40.61" />
+      </label>
+      <label className={labelClass}>
+        Bounds E
+        <input className={inputClass} name="boundsEast" type="number" step="any" defaultValue={defaults.boundsEast ?? ""} placeholder="-73.77" />
+      </label>
+      <label className={labelClass}>
+        Bounds W
+        <input className={inputClass} name="boundsWest" type="number" step="any" defaultValue={defaults.boundsWest ?? ""} placeholder="-74.16" />
+      </label>
+      <label className={labelClass}>
+        Center lat
+        <input className={inputClass} name="centerLat" type="number" step="any" defaultValue={defaults.centerLat ?? ""} />
+      </label>
+      <label className={labelClass}>
+        Center lng
+        <input className={inputClass} name="centerLng" type="number" step="any" defaultValue={defaults.centerLng ?? ""} />
+      </label>
+      <label className={labelClass}>
+        Radius (mi)
+        <input className={inputClass} name="radiusMiles" type="number" step="any" min={0} defaultValue={defaults.radiusMiles ?? ""} />
+      </label>
+
       <div className="flex items-end md:col-span-2 lg:col-span-6">
         <button
           type="submit"

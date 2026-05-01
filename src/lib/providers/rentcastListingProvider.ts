@@ -1,4 +1,5 @@
 import type { ListingProvider, ListingSearchInput, RawListing } from "./types";
+import { listingInBoundingBox, listingWithinRadius } from "./geoSearch";
 
 const DEFAULT_BASE_URL = "https://api.rentcast.io/v1";
 
@@ -92,7 +93,10 @@ function createRentCastListingProvider(
     name: "rentcast",
     async searchListings(input: ListingSearchInput): Promise<RawListing[]> {
       if (input.country !== "US") {
-        console.info("[rentcastListingProvider] Country not supported for listings:", input.country);
+        console.info(
+          "[rentcastListingProvider] Active sale listings API is US-only; returning empty for country:",
+          input.country,
+        );
         return [];
       }
 
@@ -136,7 +140,9 @@ function createRentCastListingProvider(
 
         return body
           .map((row) => toRawListing(row as RentCastSaleListing))
-          .filter((row): row is RawListing => Boolean(row));
+          .filter((row): row is RawListing => Boolean(row))
+          .filter((row) => listingInBoundingBox(row, input.boundingBox))
+          .filter((row) => listingWithinRadius(row, input.centerLat, input.centerLng, input.radiusMiles));
       } catch (error) {
         console.warn("[rentcastListingProvider] Network/parsing error", error);
         return [];
@@ -149,7 +155,7 @@ export function getRentCastListingProvider(): ListingProvider {
   const apiKey = process.env.RENTCAST_API_KEY?.trim();
   if (!apiKey) {
     throw new Error(
-      "RENTCAST_API_KEY is required when LISTING_PROVIDER=rentcast. Set it in your environment or .env file.",
+      "RENTCAST_API_KEY is required when using the rentcast listing provider (LISTING_PROVIDER or LISTING_PROVIDERS).",
     );
   }
   return createRentCastListingProvider(apiKey);

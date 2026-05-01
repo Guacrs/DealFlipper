@@ -1,5 +1,12 @@
 export type ListingCountry = "US" | "CA";
 
+export type ListingBoundingBoxInput = {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+};
+
 export type ListingSearchInput = {
   city: string;
   region: string;
@@ -14,6 +21,14 @@ export type ListingSearchInput = {
    * Listing providers may ignore this; listingSearch uses it for filtering thresholds.
    */
   mode?: "strict" | "relaxed";
+  /** Narrow mock inventory rows (e.g., `mock_zillow`). */
+  sourceFilter?: string;
+  /** Bounding box (lat/long). Providers that cannot query by map ignore or post-filter CSV rows. */
+  boundingBox?: ListingBoundingBoxInput;
+  /** Center for radius search (degrees). Requires `radiusMiles` for effect. */
+  centerLat?: number;
+  centerLng?: number;
+  radiusMiles?: number;
 };
 
 export type RawListing = {
